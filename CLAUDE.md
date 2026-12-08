@@ -62,7 +62,9 @@ Mobile-first ~360px, ≥44px targets. Never a blank page.
 ## What is and is not in this repo
 
 This monorepo holds **only the projects that had no repository of their own**:
-`purchase`, `transport`, `calllog`.
+`transport`, `calllog` (and `transport-gcm-feeder`). `purchase` moved to
+`ddhcw/christwood-purchase-system` on 2026-12-08; `projects/purchase/MOVED.md`
+marks it and the routine refuses its tickets here.
 
 Everything else in the estate lives in **one repo per project**, named
 `ddhcw/christwood-<project>`:
