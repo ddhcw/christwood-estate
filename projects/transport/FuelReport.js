@@ -121,6 +121,7 @@ function fuelReportRows_(fromDate, toDate) {
 
     return {
       sno: i + 1,
+      vehicle_id: r.vehicle_id,
       // A consumable prints its product name where a registration would go,
       // exactly as the office writes "AdBlue" on the voucher.
       vehicle_reg: propellant ? (regOf[r.vehicle_id] || r.vehicle_id) : String(r.product || 'Other'),
@@ -236,9 +237,26 @@ function generateFuelReport(token, fromStr, toStr) {
         .setForegroundColor('#555555').setFontSize(9).setBold(false)
         .setLineSpacing(1).setSpacingBefore(0).setSpacingAfter(6);
 
+    const total = rows.reduce(function (sum, r) { return sum + r.amount; }, 0);
+
+    // Glanceable overview line — every figure comes straight out of the same
+    // `rows` array the table below is built from, no extra sheet reads.
+    const vehiclesCovered = {};
+    rows.forEach(function (r) { if (r.vehicle_id) vehiclesCovered[r.vehicle_id] = true; });
+    const flaggedEntries = rows.filter(function (r) {
+      return !r.bill_no || r.previous_kms === ODO_BROKEN_TEXT;
+    }).length;
+    body.appendParagraph(
+        'Total Amount: ' + sym + Math.round(total).toLocaleString('en-IN') +
+        '   |   Entries: ' + rows.length +
+        '   |   Vehicles Covered: ' + Object.keys(vehiclesCovered).length +
+        '   |   Flagged Entries: ' + flaggedEntries)
+      .setAlignment(DocumentApp.HorizontalAlignment.CENTER)
+      .setForegroundColor('#1e3a5f').setFontSize(8).setBold(true)
+      .setLineSpacing(1).setSpacingBefore(0).setSpacingAfter(6);
+
     const perPage = Math.max(5, parseInt(s.fuel_report_rows_per_page, 10) || 23);
     const money = function (n) { return round2_(n); };
-    const total = rows.reduce(function (sum, r) { return sum + r.amount; }, 0);
 
     // Split the rows across pages, leaving room for what else has to fit.
     // Page 1 carries the heading block; the final page carries the Total line
@@ -308,9 +326,13 @@ function generateFuelReport(token, fromStr, toStr) {
  * `perPage` is what the office wants a page to look like (23, matching their
  * existing paperwork). PHYSICAL_MAX is what actually fits: 556pt of usable
  * height — 612pt less two 28pt margins — at roughly 13pt a row once the cell
- * font is pinned to 8pt, less the column header. That is about 41 rows, and 34
+ * font is pinned to 8pt, less the column header. That is about 41 rows, and 35
  * is used here to leave room for the handful of rows that wrap, such as
- * "Speedometer - Not working" or a long driver name.
+ * "Speedometer - Not working" or a long driver name. The data-row top/bottom
+ * cell padding was trimmed in `styleReportTable_` (2pt -> 1pt a side) to buy
+ * back the vertical room the extra heading line below costs, so this budget —
+ * and the page count it produces for a given `perPage` — is unchanged from
+ * before the overview line existed.
  *
  * A page only gives up rows when it has to: the first page for the heading, the
  * last for the Total line and signatures. At 23 rows a page none of that bites,
@@ -319,8 +341,8 @@ function generateFuelReport(token, fromStr, toStr) {
  * Returns [{from, to}] index pairs.
  */
 function paginateReport_(count, perPage) {
-  const PHYSICAL_MAX = 34;
-  const HEADING_ROWS = 3;   // school name, date range, breathing room
+  const PHYSICAL_MAX = 35;
+  const HEADING_ROWS = 4;   // school name, date range, overview line, breathing room
   const FOOTER_ROWS  = 6;   // Total line + the three signature blocks
   const pages = [];
   var i = 0;
@@ -448,7 +470,10 @@ function styleReportTable_(table, hasTotalRow) {
     for (var c = 0; c < row.getNumCells(); c++) {
       const cell = row.getCell(c);
       if (widths[c]) cell.setWidth(widths[c]);
-      cell.setPaddingTop(2).setPaddingBottom(2).setPaddingLeft(3).setPaddingRight(3);
+      // Top/bottom padding trimmed from 2pt to 1pt a side (freeing roughly
+      // 2pt x every row on the page) to make room for the new overview line
+      // without the page budget in paginateReport_ having to give up a row.
+      cell.setPaddingTop(1).setPaddingBottom(1).setPaddingLeft(3).setPaddingRight(3);
       if (r === 0) {
         cell.setBackgroundColor('#1e9ae0');
         styleCell_(cell, true, DocumentApp.HorizontalAlignment.CENTER, '#FFFFFF', 7);

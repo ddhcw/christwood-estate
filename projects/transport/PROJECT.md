@@ -29,9 +29,9 @@ How often each group uses it, and on which devices, cannot be read from code. Se
 - Admin only: adds, edits and retires vehicles, drivers and vehicle documents. Maintains the attendance roster and marks attendance by day.
 - Admin only: edits and voids fuel, maintenance and trip entries. Voiding keeps the row on record but leaves it out of the figures.
 - Admin only: a dashboard with a watch list, document expiries, service due and cost per km. The dashboard and the monthly summary are rebuilt every night.
-- Admin only: builds the monthly Fuel Process PDF. It is saved to Drive, logged in `Fuel_Reports`, and each fuel row it covers is stamped with that report.
+- Admin only: builds the monthly Fuel Process PDF. It opens with an overview line (total amount, entries, vehicles covered, flagged entries). It is saved to Drive, logged in `Fuel_Reports`, and each fuel row it covers is stamped with that report.
 - Admin only: attendance grid, with CSV and PDF export.
-- Automatic jobs: nightly dashboard rebuild, nightly backup, morning check email, Monday digest and monthly report. See Triggers.
+- Automatic jobs: nightly dashboard rebuild, nightly backup, morning check email, Monday digest and monthly report. The digest and the monthly report each open with a totals overview. See Triggers.
 
 ## Bindings
 
@@ -196,6 +196,7 @@ Fuel reports go to `Fleet Fuel Reports`. Attendance PDFs go to `Fleet Attendance
 
 ## Change history
 
+2026-12-01 · S-149BA2C5 · Added a totals overview ahead of the Fuel Process PDF table and the weekly digest and monthly report emails
 2026-10-20 · T-508a · First draft written from the code
 2026-09-18 · S-A433C6E9 · TICKET-0004: service-due switched from km-based to a fleet-wide date (RFC-0002)
 
