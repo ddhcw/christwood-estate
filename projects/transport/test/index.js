@@ -8,3 +8,4 @@ require('./gps-endpoints.test.js');
 require('./gps-watchdog.test.js');
 require('./gps-events.test.js');
 require('./gps-stops.test.js');
+require('./gps-stops-wide.test.js');

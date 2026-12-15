@@ -163,7 +163,9 @@ const GPS_DEFAULT_SETTINGS = [
   ['gps_backfill_bucket', '400', 'Worker burst allowance so a dead-zone backfill is not dropped'],
   ['gcm_feed_daily_cap', '300', 'Most rows the feeder may add to GCM OUTBOX in a day'],
   ['stop_import_sheet_id', '', 'TODO(human): ID of the school stop sheet for the one-time stop import (R30). Blank = import is off. Map its headers on Stop_Import_Map'],
-  ['stop_import_sheet_tab', '', 'Tab of that sheet to read. Blank = the first tab']
+  ['stop_import_sheet_tab', '', 'Tab of that sheet to read. Blank = the first tab. In wide_route layout this is the morning route tab (one row per route, columns Route No, Stop 1, Stop 2 ...)'],
+  ['stop_import_layout', 'long', 'long = one source row per stop or student, columns mapped on Stop_Import_Map. wide_route = the school route sheet: one row per route, columns Stop 1, Stop 2 ... (Stop_Import_Map is not used)'],
+  ['stop_import_students_tab', '', 'wide_route only: tab of the same sheet that lists students with their route and stop number. Blank = student stops are not imported']
 ];
 
 // ---- 2. Pure logic ---------------------------------------------------------
