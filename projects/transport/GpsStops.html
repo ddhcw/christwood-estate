@@ -278,11 +278,14 @@
         'New: ' + c.stops_new + ' stops, ' + c.trip_stops_new + ' trip stops, ' + c.student_stops_new + ' student stops. ' +
         'Already there: ' + c.stops_existing + ', ' + c.trip_stops_existing + ', ' + c.student_stops_existing + '.'));
       if (res.missing_fields && res.missing_fields.length) {
-        d.appendChild(el('div', 'why', 'Not matched on Stop_Import_Map: ' + res.missing_fields.join(', ') + '.'));
+        d.appendChild(el('div', 'why', (res.layout === 'wide_route' ? 'Not found on the school sheet: ' : 'Not matched on Stop_Import_Map: ') + res.missing_fields.join(', ') + '.'));
       }
-      d.appendChild(el('div', null, '⚠ ' + res.unmapped_total + ' row(s) could not be fully used' + (res.unmapped_total > res.unmapped.length ? ' (first ' + res.unmapped.length + ' shown)' : '') + '.'));
+      (res.notes || []).forEach(function (t) { d.appendChild(el('div', 'why', 'Note: ' + t + '.')); });
+      d.appendChild(el('div', null, '⚠ ' + res.unmapped_total + ' row(s) could not be fully used.'));
+      var shown = Math.min(res.unmapped.length, 50);
       var ul = el('ul');
-      res.unmapped.forEach(function (u) { ul.appendChild(el('li', null, (u.row ? 'Row ' + u.row + ': ' : '') + u.reason)); });
+      res.unmapped.slice(0, shown).forEach(function (u) { ul.appendChild(el('li', null, (u.row ? 'Row ' + u.row + ': ' : '') + u.reason)); });
+      if (res.unmapped_total > shown) ul.appendChild(el('li', 'why', 'and ' + (res.unmapped_total - shown) + ' more'));
       d.appendChild(ul);
     }
     function runImport(apply) {
