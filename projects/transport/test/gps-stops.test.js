@@ -294,5 +294,5 @@ test('getGpsStops lists unverified stops, buses and school; ?page=gps-stops serv
   assert.strictEqual(r.import_configured, true);
   const g2 = loadGas(['Code.js']);
   g2.run("doGet({parameter:{page:'gps-stops'}})");
-  assert.strictEqual(g2.state.templates[0].name, 'GpsStops');
+  assert.strictEqual(g2.state.templates[0].name, 'GpsStopsPage');
 });
