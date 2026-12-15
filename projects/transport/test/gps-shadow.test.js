@@ -20,9 +20,8 @@ function world(opts) {
   g.run('setupGpsTabs_(SpreadsheetApp.getActiveSpreadsheet())');
   fill(ss, 'GPS_Access', [{ email: 'boss@school.test', role: 'manage', active: 'Yes' }, { email: 'view@school.test', role: 'view', active: 'Yes' }]);
   fill(ss, 'Transport_Stops', [{ stop_id: 'S1', stop_name: 'Anna Nagar', active: 'Yes' }]);
-  fill(ss, 'Notify_Strings', [
-    { key: 'bus_approaching', en: 'Your bus is about {eta} minutes from {stop}.' },
-    { key: 'bus_reached_school', en: 'The bus has reached school.' }]);
+  // Notify_Strings is left as seeded by setupGpsTabs_ (the real GPS_NOTIFY_STRINGS rows).
+  fill(ss, 'Transport_Trips', [{ trip_code: 'T7M', session: 'MORNING_PICKUP', vehicle_id: 'BUS-7', active: 'Yes' }]);
   return { g, ss, who: (e) => { g.state.activeEmail = e; } };
 }
 const row = (o) => Object.assign({ dedupe_key: '', event_id: RUN + '|S1|bus_approaching', created_at: DAY + ' 07:00:00', service_date: DAY,
@@ -66,7 +65,7 @@ test('ETA error and GCM latency arithmetic, text, mode, status, suppression', ()
   assert.strictEqual(a.eta_error_min, 2.5);
   // latencies: 30 s (sent minus queued), 12 s (latency_s), none -> median of [12, 30] = 21
   assert.strictEqual(a.gcm_latency_s, 21);
-  assert.strictEqual(a.text, 'Your bus is about 5 minutes from Anna Nagar.');
+  assert.strictEqual(a.text, 'Bus BUS-7 is about 5 minutes from your stop. 07:00, 2026-11-19 (MORNING_PICKUP).');
   assert.strictEqual(a.mode, 'shadow_local');
   assert.strictEqual(a.status, 'local_only');
   assert.strictEqual(a.status_class, 'stale');
@@ -75,7 +74,7 @@ test('ETA error and GCM latency arithmetic, text, mode, status, suppression', ()
   assert.strictEqual(b.mode, 'shadow_gcm');
   assert.strictEqual(b.eta_error_min, null);
   assert.strictEqual(b.gcm_latency_s, null);
-  assert.strictEqual(b.text, 'The bus has reached school.');
+  assert.strictEqual(b.text, 'Bus BUS-7 reached school at 08:00 on 2026-11-19 (MORNING_PICKUP).');
   assert.ok(/^\d\d:\d\d$/.test(r.as_of_text));
 });
 
@@ -89,8 +88,22 @@ test('logged eta_error_min wins; negative latency is dropped', () => {
 
 test('missing Notify_Strings text is said plainly', () => {
   const w = world();
-  fill(w.ss, 'Parent_Notify_Log', [row({ dedupe_key: 'k1', event_type: 'bus_at_previous_stop', event_id: 'e9' })]);
+  fill(w.ss, 'Parent_Notify_Log', [row({ dedupe_key: 'k1', event_type: 'bus_teleported', event_id: 'e9' })]);
   assert.ok(get(w).runs[0].events[0].text.includes('no English text'));
+});
+
+test('an unfillable placeholder stays visible as {{Name}}, never blank; no student data', () => {
+  const w = world();
+  fill(w.ss, 'Parent_Notify_Log', [
+    row({ dedupe_key: 'k1', event_type: 'bus_at_previous_stop', event_id: 'e8', eta_minutes: '', admission_no: 'C00001' })]);
+  const t = get(w).runs[0].events[0].text;
+  // Bus and the trip come from Transport_Trips; no earlier event at another stop, so Previous Stop and ETA stay as written.
+  assert.strictEqual(t, 'Bus BUS-7 has left {{Previous Stop}} and is about {{ETA}} minutes from your stop. 07:00, 2026-11-19 (MORNING_PICKUP).');
+  assert.ok(!/C0000\d/.test(t));
+  // No trip row for the code: {{Bus}} stays visible rather than blank.
+  const w2 = world(); w2.ss.sheets.Transport_Trips.data.length = 1;
+  fill(w2.ss, 'Parent_Notify_Log', [row({ dedupe_key: 'k1' })]);
+  assert.ok(get(w2).runs[0].events[0].text.startsWith('Bus {{Bus}} is about 5 minutes'));
 });
 
 test('a day with no rows gives the empty state, not an error', () => {
@@ -160,4 +173,10 @@ test('dry run: no rows for the trip is a clean "nothing to replay"; bad input re
   assert.strictEqual(r.ok, true); assert.strictEqual(r.nothing_to_replay, true);
   assert.strictEqual(J(w.g.run('gpsReplayDryRun("bad code!","' + DAY + '")')).ok, false);
   assert.strictEqual(J(w.g.run('gpsReplayDryRun("T7M","x")')).ok, false);
+});
+
+test('gpsShFillText_: exact-case names only; unknown, wrong-case and blank values stay as {{Name}}', () => {
+  const w = world();
+  const out = w.g.run('gpsShFillText_("{{Bus}} {{bus}} {{Time}} {{Nope}} {{ETA}}", {Bus: "B1", Time: "07:05", ETA: ""})');
+  assert.strictEqual(out, 'B1 {{bus}} 07:05 {{Nope}} {{ETA}}');
 });

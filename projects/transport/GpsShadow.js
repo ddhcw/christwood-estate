@@ -114,11 +114,19 @@ function gpsShEnglishByType_(stringRows, types) {
   return out;
 }
 
-function gpsShFillText_(text, ev) {
+/**
+ * Fill the seeded {{Name}} placeholders (case-sensitive: Bus, Session, Time, Date, ETA,
+ * Previous Stop) from `vals`. A name with no value (undefined, null or blank) is left as the
+ * literal {{Name}} so a gap is visible, never blank. Values are plain strings from the log row,
+ * the trip run and the stop list: no student name or admission number is ever passed in.
+ */
+function gpsShFillText_(text, vals) {
   if (!text) return GPS_SH_NO_TEXT;
-  return text
-    .replace(/\{(stop|stop_name)\}/g, ev.stop_name || ev.stop_id || 'the stop')
-    .replace(/\{(eta|minutes|eta_minutes)\}/g, ev.eta_minutes === null ? '' : String(ev.eta_minutes));
+  vals = vals || {};
+  return text.replace(/\{\{([^{}]+)\}\}/g, function (all, name) {
+    var v = Object.prototype.hasOwnProperty.call(vals, name) ? vals[name] : null;
+    return v === null || v === undefined || String(v) === '' ? all : String(v);
+  });
 }
 
 function gpsShDistinct_(arr) {
@@ -132,11 +140,14 @@ function gpsShDistinct_(arr) {
  *   logRows     Parent_Notify_Log row objects (by header name)
  *   strings     Notify_Strings row objects
  *   stopNames   {stop_id: stop_name} (optional)
+ *   tripVehicles {trip_code: vehicle_id} (optional; fills {{Bus}}, else it stays {{Bus}})
+ * {{Previous Stop}} is the stop of the nearest earlier event in the same run at a different stop.
  * One event = one event_id (falls back to trip_run_id|stop_id|event_type). `targets` is the
  * number of log rows (students) for that event; names and admission numbers are never returned.
  */
-function gpsShBuildRuns_(logRows, strings, stopNames) {
+function gpsShBuildRuns_(logRows, strings, stopNames, tripVehicles) {
   stopNames = stopNames || {};
+  tripVehicles = tripVehicles || {};
   var types = gpsShDistinct_((logRows || []).map(function (r) { return gpsStr_(r.event_type); }));
   var english = gpsShEnglishByType_(strings, types);
   var runs = {}, runOrder = [];
@@ -177,7 +188,16 @@ function gpsShBuildRuns_(logRows, strings, stopNames) {
       var evs = run.order.map(function (k) { return run.events[k]; })
         .sort(function (a, b) { return (a.first === null ? 1e15 : a.first) - (b.first === null ? 1e15 : b.first); })
         .slice(0, GPS_SH_MAX_EVENTS_PER_RUN)
-        .map(function (ev) {
+        .map(function (ev, idx, arr) {
+          var prevName = '';
+          for (var j = idx - 1; j >= 0; j--) {
+            if (arr[j].stop_id && arr[j].stop_id !== ev.stop_id) { prevName = arr[j].stop_name || ''; break; }
+          }
+          var vals = {
+            Bus: tripVehicles[run.trip_code] || '', Session: run.session,
+            Time: ev.createdText.slice(11, 16), Date: run.trip_run_id.split('|')[0],
+            ETA: ev.eta_minutes === null ? '' : String(ev.eta_minutes), 'Previous Stop': prevName
+          };
           var names = Object.keys(ev.statuses);
           var status = names.length === 1 ? names[0] : 'mixed';
           var modes = gpsShDistinct_(ev.modes);
@@ -186,7 +206,7 @@ function gpsShBuildRuns_(logRows, strings, stopNames) {
           if (ev.statuses.suppressed) totals.suppressed += ev.statuses.suppressed;
           return {
             event_type: ev.event_type, stop_id: ev.stop_id, stop_name: ev.stop_name,
-            text: gpsShFillText_(english[ev.event_type], ev),
+            text: gpsShFillText_(english[ev.event_type], vals),
             targets: ev.targets, mode: modes.length === 1 ? modes[0] : (modes.length ? modes.join(' / ') : ''),
             status: status, status_class: names.length === 1 ? gpsShStatusClass_(status) : 'pending',
             status_counts: ev.statuses, suppressed_reason: gpsShDistinct_(ev.reasons).join(', '),
@@ -273,6 +293,13 @@ function gpsShStopNames_(ss) {
   return m;
 }
 
+function gpsShTripVehicles_(ss) {
+  var m = {};
+  try { gpsReadTab_(ss, GPS_SHEETS.TRIPS).forEach(function (t) { var c = gpsStr_(t.trip_code), v = gpsStr_(t.vehicle_id); if (c && v && !m[c]) m[c] = gpsClampStr_(v, 40); }); }
+  catch (e) { /* no trips tab: {{Bus}} stays visible */ }
+  return m;
+}
+
 /** R40. Events per trip run for one service date (default today). Role: view. */
 function getGpsShadow(date) {
   var auth = gpsRequire_('view');
@@ -286,7 +313,7 @@ function getGpsShadow(date) {
   catch (e) { return { ok: false, error: 'The notification log is not set up yet.' }; }
   try { strings = gpsReadTab_(ss, GPS_SHEETS.STRINGS); } catch (e) { /* text shows as missing */ }
   var rows = log.filter(function (r) { return gpsStr_(r.service_date) === day; });
-  var built = gpsShBuildRuns_(rows, strings, gpsShStopNames_(ss));
+  var built = gpsShBuildRuns_(rows, strings, gpsShStopNames_(ss), gpsShTripVehicles_(ss));
   var latest = null;
   rows.forEach(function (r) { var t = gpsShTime_(r.created_at); if (t !== null && (latest === null || t > latest)) latest = t; });
   var nowMs = Date.now();
