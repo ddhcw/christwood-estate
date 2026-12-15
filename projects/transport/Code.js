@@ -22,6 +22,15 @@ function doGet(e) {
       .addMetaTag('viewport', 'width=device-width, initial-scale=1')
       .setFaviconUrl('https://ssl.gstatic.com/docs/script/images/favicon.png');
   }
+  // ?page=gps-shadow serves the shadow review view (GpsShadowPage.html). View role, enforced by
+  // getGpsShadow (G-H, R40).
+  if (e && e.parameter && e.parameter.page === 'gps-shadow') {
+    return HtmlService.createTemplateFromFile('GpsShadowPage')
+      .evaluate()
+      .setTitle('Bus notifications review')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+      .setFaviconUrl('https://ssl.gstatic.com/docs/script/images/favicon.png');
+  }
   const t = HtmlService.createTemplateFromFile('Index');
   t.presetVehicle = (e && e.parameter && e.parameter.v) ? String(e.parameter.v) : '';
   return t
@@ -49,6 +58,7 @@ function onOpen() {
     .addItem('Revoke device token', 'menuRevokeGpsToken')
     .addItem('Check GPS now', 'menuCheckGpsNow')
     .addItem('Pull GPS summary for a date', 'menuPullGpsDaily')
+    .addItem('Replay events for a trip (dry run)', 'menuReplayDryRun')
     .addItem('Turn on GPS watchdog', 'installGpsTriggers')
     .addItem('Rebuild dashboard now', 'rebuildAnalytics')
     .addItem('Fuel report — last month', 'menuFuelReportLastMonth')
