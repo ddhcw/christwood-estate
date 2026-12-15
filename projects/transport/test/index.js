@@ -9,4 +9,5 @@ require('./gps-watchdog.test.js');
 require('./gps-events.test.js');
 require('./gps-stops.test.js');
 require('./gps-stops-wide.test.js');
+require('./gps-strings.test.js');
 require('./unique-file-names.test.js');

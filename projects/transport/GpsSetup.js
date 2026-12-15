@@ -131,6 +131,48 @@ const GPS_HEADER_FG = '#3F3A52';
 
 const GPS_ACCESS_PROTECTION = 'GPS_Access: workbook owner only';
 
+// ---- Notify_Strings seed (G-K, PRD R38, T21) -------------------------------
+// One row per event type (key = the event_type), the whole parent message as one
+// string per language. Placeholders are {{Name}}; every language of a key must
+// carry exactly the same set (tested). The values the feeder puts in them are
+// fixed, allow-listed forms (TEMPLATES-rows.md): {{Session}} is always the English
+// label ("Morning pickup"), {{Date}} is "dd MMM yyyy", {{Time}} is HH:mm.
+// Wording rules (PRD 6.3d): the bus, never the child; the student's own stop is
+// "your stop", never named; calm and short; no links; no free text.
+// ta and ta-Latn are DRAFTS and need native-speaker review (notes column).
+// GCM is English-only (Q8): only the en text of the two school events is used
+// there; the ta / ta-Latn text is the Q15 open question. Stop-level rows are
+// seeded for completeness only: they stay off until Gate L (parent_notify_types
+// and gate_l_passed), and no GCM template is drafted for them.
+const GPS_STRINGS_NOTE = 'NEEDS native-speaker review before parents see it';
+
+const GPS_NOTIFY_STRINGS = [
+  {
+    key: 'bus_reached_school',
+    en: 'Bus {{Bus}} reached school at {{Time}} on {{Date}} ({{Session}}).',
+    ta: 'பஸ் {{Bus}} {{Date}} அன்று {{Time}} மணிக்கு பள்ளிக்கு வந்து சேர்ந்தது ({{Session}}).',
+    'ta-Latn': 'Bus {{Bus}}, {{Time}}-ku school-ku vandhuduchu. {{Date}} ({{Session}}).'
+  },
+  {
+    key: 'bus_left_school',
+    en: 'Bus {{Bus}} left school at {{Time}} on {{Date}} ({{Session}}).',
+    ta: 'பஸ் {{Bus}} {{Date}} அன்று {{Time}} மணிக்கு பள்ளியிலிருந்து புறப்பட்டது ({{Session}}).',
+    'ta-Latn': 'Bus {{Bus}}, {{Time}}-ku school-la irundhu kelambiduchu. {{Date}} ({{Session}}).'
+  },
+  {
+    key: 'bus_approaching',
+    en: 'Bus {{Bus}} is about {{ETA}} minutes from your stop. {{Time}}, {{Date}} ({{Session}}).',
+    ta: 'பஸ் {{Bus}} உங்கள் நிறுத்தத்துக்கு இன்னும் சுமார் {{ETA}} நிமிடத்தில் வரும். {{Date}}, {{Time}} ({{Session}}).',
+    'ta-Latn': 'Bus {{Bus}} ungaloda stop-ku innum sumaar {{ETA}} minutes-la vandhurum. {{Time}}, {{Date}} ({{Session}}).'
+  },
+  {
+    key: 'bus_at_previous_stop',
+    en: 'Bus {{Bus}} has left {{Previous Stop}} and is about {{ETA}} minutes from your stop. {{Time}}, {{Date}} ({{Session}}).',
+    ta: 'பஸ் {{Bus}} {{Previous Stop}} நிறுத்தத்திலிருந்து புறப்பட்டது. உங்கள் நிறுத்தத்துக்கு சுமார் {{ETA}} நிமிடத்தில் வரும். {{Date}}, {{Time}} ({{Session}}).',
+    'ta-Latn': 'Bus {{Bus}} {{Previous Stop}} stop-la irundhu kelambiduchu. Ungaloda stop-ku sumaar {{ETA}} minutes-la vandhurum. {{Time}}, {{Date}} ({{Session}}).'
+  }
+];
+
 /** Rows pre-armed with dropdowns, as in Setup.js. */
 const GPS_VALIDATION_ROWS = 2000;
 
@@ -197,6 +239,21 @@ function gpsMissingSettings_(haveKeys, defaults) {
   var have = {};
   (haveKeys || []).forEach(function (k) { var s = String(k == null ? '' : k).trim(); if (s) have[s] = true; });
   return defaults.filter(function (d) { return !have[d[0]]; });
+}
+
+/** Sorted, de-duplicated list of {{Placeholder}} names in a string (R38 parity). */
+function gpsStringPlaceholders_(text) {
+  var out = {}, re = /\{\{([^{}]*)\}\}/g, m;
+  var t = String(text == null ? '' : text);
+  while ((m = re.exec(t))) out[m[1].trim()] = true;
+  return Object.keys(out).sort();
+}
+
+/** Seed rows (by key) whose key is not already in haveKeys. Existing keys are never touched. */
+function gpsMissingStrings_(haveKeys, defaults) {
+  var have = {};
+  (haveKeys || []).forEach(function (k) { var s = gpsStr_(k); if (s) have[s] = true; });
+  return defaults.filter(function (d) { return !have[d.key]; });
 }
 
 /** 2D sheet values (row 0 = headers) -> array of {header: value, _row: n}. */
@@ -378,6 +435,7 @@ function setupGpsTabs_(ss) {
   });
   gpsSeedSettings_(ss);
   gpsSeedImportMap_(ss);
+  gpsSeedStrings_(ss);
   GPS_TAB_ORDER.forEach(function (name) {
     var sh = ss.getSheetByName(name);
     var cols = gpsHeaderMap_(sh);
@@ -468,6 +526,34 @@ function gpsSeedImportMap_(ss) {
   var over = start + rows.length - 1 - sh.getMaxRows();
   if (over > 0) sh.insertRowsAfter(sh.getMaxRows(), over);
   sh.getRange(start, 1, rows.length, width).setValues(rows);
+}
+
+/**
+ * Notify_Strings: one row per event type, added only when its key is missing.
+ * A row a person has edited (or any existing key) is never rewritten.
+ */
+function gpsSeedStrings_(ss) {
+  var sh = ss.getSheetByName(GPS_SHEETS.STRINGS);
+  var cols = gpsHeaderMap_(sh);
+  var kc = cols['key'];
+  if (!kc) throw new Error('Notify_Strings has no "key" header');
+  var last = sh.getLastRow();
+  var haveKeys = last > 1 ? sh.getRange(2, kc, last - 1, 1).getValues().map(function (r) { return r[0]; }) : [];
+  var missing = gpsMissingStrings_(haveKeys, GPS_NOTIFY_STRINGS);
+  if (!missing.length) return;
+  var width = sh.getLastColumn();
+  var rows = missing.map(function (d) {
+    var r = new Array(width).fill('');
+    r[kc - 1] = d.key;
+    ['en', 'ta', 'ta-Latn'].forEach(function (lang) { if (cols[lang]) r[cols[lang] - 1] = d[lang]; });
+    if (cols['notes']) r[cols['notes'] - 1] = GPS_STRINGS_NOTE + '. ta and ta-Latn are drafts. GCM sends English only (Q8); ta / ta-Latn delivery is open question Q15.';
+    return r;
+  });
+  var start = last + 1;
+  var over = start + rows.length - 1 - sh.getMaxRows();
+  if (over > 0) sh.insertRowsAfter(sh.getMaxRows(), over);
+  sh.getRange(start, 1, rows.length, width).setValues(rows);
+  sh.getRange(start, kc, rows.length, 1).setFontWeight('bold');
 }
 
 function gpsApplyListRules_(sh, tabName, cols) {
