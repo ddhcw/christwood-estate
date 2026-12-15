@@ -222,3 +222,11 @@ Fuel reports go to `Fleet Fuel Reports`. Attendance PDFs go to `Fleet Attendance
 - Whether the three Drive folders exist, and how many backup copies are actually kept.
 - Whether the broad `spreadsheets` OAuth scope is still needed beside `spreadsheets.currentonly`. The manifest requests both.
 - Whether any errors reach the Ops Alerts Chat space. The code has no call to it.
+
+## Shadow review view — G-H
+
+- Page: `<signed-in deployment>/exec?page=gps-shadow` (`GpsShadowPage.html`, `GpsShadow.js`; the page cannot share a name with the script file). Role `view` is enough (R41); `getGpsShadow(date)` starts with `gpsRequire_('view')` and writes a `GPS_Access_Log` row (`shadow:<date>`). It does not need `gps_enabled`, so shadow output can be reviewed before the live view is on.
+- Shows, per trip run (default today, any date): each event with its English text (from `Notify_Strings`, `en` column; tries the keys `<event_type>`, `notify_<event_type>`, `notify.<event_type>`, `parent_<event_type>`, otherwise says the text is missing), how many students it went to (a COUNT; no names, admission numbers or dedupe keys are returned), mode, status, suppression reason, ETA error (log's `eta_error_min`, else `actual_crossing_at` minus `created_at + eta_minutes`; positive = later than predicted) and GCM latency (`latency_s`, else `gcm_sent_at` minus `gcm_queued_at`). Several students on one event show the median. A day with no rows shows an empty-state card. "Data as of HH:MM" is the read time.
+- Manual twin: Fleet > Replay events for a trip (dry run), and the button on each run for managers (`gpsReplayDryRun(tripCode, date)`, manage role, writes only the audit row `replay_dry:...`). It rebuilds each event from its existing log rows, runs the existing fan-out (`gpsEvFanOut_`) against the current `Student_Trip_Stops` and Settings, and reports counts: would add, would change status, unchanged, no longer match a student. It never writes the log. It does NOT re-derive crossings from GPS pings: that needs the Worker trip engine (R34).
+- Assumptions: log time columns are `yyyy-MM-dd HH:mm[:ss]` in Asia/Kolkata, epoch ms or seconds, or ISO with an offset. `Notify_Strings` key naming is not fixed yet (another ticket owns the seed).
+- Tests: `test/gps-shadow.test.js`. Not verified here: the Apps Script runtime, a browser, real log data.
