@@ -24,8 +24,8 @@ function sourceSheet(rows) {
 
 const SRC_ROWS = [
   ['Place', 'Near', 'Bus', 'Shift', 'No', 'Time', 'Adm'],
-  ['Anna Nagar', 'Temple', '7', 'morning', 1, '07:10', 'C000001'],
-  ['Anna Nagar', '', '7', 'morning', 1, '07:10', '12345'],
+  ['Anna Nagar', 'Temple', '7', 'morning', 1, '07:10', 'C00001'],
+  ['Anna Nagar', '', '7', 'morning', 1, '07:10', '1234'],
   ['Gandhi Road', '', '7', 'morning', 2, '7:20:00', 'bad-no'],
   ['Lake View', '', '9', 'morning', 1, '', ''],
   ['', '', '', '', '', '', ''],
@@ -82,8 +82,8 @@ test('parseStopImport: header-agnostic mapping, reasons for unmappable rows, bad
   const p = call(w, `parseStopImport(gpsRowsToObjects_(${JSON.stringify(SRC_ROWS)}), gpsReadTab_(SpreadsheetApp.getActiveSpreadsheet(),'Stop_Import_Map'), {headers: ${JSON.stringify(SRC_ROWS[0])}, trips: gpsReadTab_(SpreadsheetApp.getActiveSpreadsheet(),'Transport_Trips')})`);
   assert.deepStrictEqual(p.stops.map((s) => s.stop_name), ['Anna Nagar', 'Gandhi Road', 'Lake View', 'Nehru St']);
   assert.strictEqual(p.stops[0].landmark, 'Temple', 'alias for landmark resolved');
-  assert.deepStrictEqual(p.studentStops.map((s) => s.admission_no), ['C000001', 'C012345'], '5 bare digits normalise');
-  assert.ok(p.unmapped.some((u) => /C0nnnnn/.test(u.reason)), 'bad admission reported');
+  assert.deepStrictEqual(p.studentStops.map((s) => s.admission_no), ['C00001', 'C01234'], '4 bare digits normalise');
+  assert.ok(p.unmapped.some((u) => /C0nnnn/.test(u.reason)), 'bad admission reported');
   assert.ok(p.unmapped.some((u) => /session "night"/.test(u.reason)), 'unknown session reported');
   assert.ok(p.unmapped.every((u) => u.row > 1 && u.reason), 'each has a row and a reason');
   assert.ok(!JSON.stringify(p.unmapped).includes('bad-no'), 'raw admission value not echoed');
@@ -95,9 +95,12 @@ test('parseStopImport: header-agnostic mapping, reasons for unmappable rows, bad
 test('gpsNormAdmission_', () => {
   const w = world();
   const n = (v) => w.g.run(`gpsNormAdmission_(${JSON.stringify(v)})`);
-  assert.strictEqual(n('c012345'), 'C012345'); assert.strictEqual(n(' C0 12345 '), 'C012345');
-  assert.strictEqual(n('12345'), 'C012345'); assert.strictEqual(n('C12345'), '');
-  assert.strictEqual(n('C0123456'), ''); assert.strictEqual(n(''), '');
+  assert.strictEqual(n('c03421'), 'C03421'); assert.strictEqual(n(' C0 3421 '), 'C03421');
+  assert.strictEqual(n('3421'), 'C03421'); assert.strictEqual(n('03421'), 'C03421');
+  assert.strictEqual(n('C3421'), ''); assert.strictEqual(n('C034210'), '');
+  assert.strictEqual(n('C012345'), '', '5-digit C0ddddd rejected');
+  assert.strictEqual(n('12345'), '', '5 digits not starting with 0 rejected'); assert.strictEqual(n('342'), '');
+  assert.strictEqual(n(''), '');
 });
 
 test('import twice creates no duplicates; imported stops are unverified with blank coordinates', () => {
