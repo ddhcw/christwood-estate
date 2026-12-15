@@ -7,7 +7,7 @@ const { loadGas, makeSpreadsheet, snapshot } = require('./gas-stubs');
 const FILES = ['GpsSetup.js', 'GpsAuth.js', 'GpsWorker.js', 'GpsEndpoints.js', 'GpsStops.js'];
 const J = (x) => JSON.parse(JSON.stringify(x));
 const PROPS = { GPS_WORKER_URL: 'https://worker.example.test', GPS_READ_SECRET: 'R' };
-const SRC_ID = 'SRC0123456789012345678901234';
+const SRC_ID = 'SRC01235789012345678901234';
 
 function fill(ss, name, objs) {
   const sh = ss.getSheetByName(name), hdr = sh.data[0];
@@ -34,13 +34,13 @@ const ROUTES = [
 const STUDENTS = [
   ['Sl. No.', 'Admission', 'Name of the Students', 'Grade', 'Section', 'Route No.', 'Stop no.', 'Pick Up', 'Route', 'Stop No.', 'Dropping point'],
   ['', '', '', '', '', 'Morning', '', '', 'Afternoon/Evening', '', ''],
-  [1, 'C012345', 'Test Child One', '5', 'A', 'R1', 3, 'Lake Corner', 'R2', 1, 'Rose Villa'],
-  [2, '12346', 'Test Child Two', '5', 'B', 'R2', 2, 'Hill Top', 'R1', 4, ''],
+  [1, 'C01234', 'Test Child One', '5', 'A', 'R1', 3, 'Lake Corner', 'R2', 1, 'Rose Villa'],
+  [2, '1235', 'Test Child Two', '5', 'B', 'R2', 2, 'Hill Top', 'R1', 4, ''],
   [3, 'bad-no', 'Test Child Three', '6', 'A', 'R1', 1, '', '', '', ''],
-  [4, 'C012347', 'Test Child Four', '6', 'A', 'R1', 2, '', '', '', ''],
-  [5, 'C012348', 'Test Child Five', '6', 'A', 'R9', 1, '', '', '', ''],
-  [6, 'C012349', 'Test Child Six', '6', 'A', 'R1', 4, 'Totally Different Place', '', '', ''],
-  [7, 'C012345', 'Test Child One', '5', 'A', 'R1', 1, '', '', '', '']
+  [4, 'C01236', 'Test Child Four', '6', 'A', 'R1', 2, '', '', '', ''],
+  [5, 'C01237', 'Test Child Five', '6', 'A', 'R9', 1, '', '', '', ''],
+  [6, 'C01238', 'Test Child Six', '6', 'A', 'R1', 4, 'Totally Different Place', '', '', ''],
+  [7, 'C01234', 'Test Child One', '5', 'A', 'R1', 1, '', '', '', '']
 ];
 
 function world(opts) {
@@ -106,10 +106,10 @@ test('students: join by route + stop number, sub-header skipped, afternoon colum
   const w = world();
   const p = parse(w, ROUTES, STUDENTS);
   const by = {}; p.studentStops.forEach((s) => { by[s.admission_no] = s; });
-  assert.strictEqual(by.C012345.stop_key, 'lake corner, test street');
-  assert.strictEqual(by.C012345.trip_code, 'T1M');
-  assert.strictEqual(by.C012346.stop_key, 'hill top');
-  assert.strictEqual(by.C012346.trip_code, 'T2M');
+  assert.strictEqual(by.C01234.stop_key, 'lake corner, test street');
+  assert.strictEqual(by.C01234.trip_code, 'T1M');
+  assert.strictEqual(by.C01235.stop_key, 'hill top');
+  assert.strictEqual(by.C01235.trip_code, 'T2M');
   assert.ok(p.notes.includes('afternoon and evening not imported'));
   assert.strictEqual(p.studentStops.length, 3, 'one, two, six');
 });
@@ -121,21 +121,21 @@ test('morning vs afternoon chosen by sub-header, not letter case', () => {
   sw[1][5] = 'Afternoon/Evening'; sw[1][8] = 'Morning';
   const p = parse(w, ROUTES, sw);
   const by = {}; p.studentStops.forEach((s) => { by[s.admission_no] = s; });
-  assert.strictEqual(by.C012345.stop_key, 'rose villa, test street, faketown', 'R2 stop 1');
-  assert.strictEqual(by.C012345.trip_code, 'T2M');
+  assert.strictEqual(by.C01234.stop_key, 'rose villa, test street, faketown', 'R2 stop 1');
+  assert.strictEqual(by.C01234.trip_code, 'T2M');
 });
 
 test('students: bad admission, unknown route, missing stop number, differing Pick Up, duplicate admission reported', () => {
   const w = world();
   const p = parse(w, ROUTES, STUDENTS);
   const why = p.unmapped.map((u) => u.reason).join('\n');
-  assert.match(why, /not in C0nnnnn form/);
-  assert.match(why, /C012347: route R1 has no Stop 2/);
-  assert.match(why, /C012348: route R9 has no Stop 1/);
-  assert.match(why, /C012349: the Pick Up text differs/);
-  assert.match(why, /C012345 appears twice/);
-  assert.ok(!p.studentStops.some((s) => s.admission_no === 'C012347' || s.admission_no === 'C012348'));
-  assert.strictEqual(p.studentStops.filter((s) => s.admission_no === 'C012345').length, 1);
+  assert.match(why, /not in C0nnnn form/);
+  assert.match(why, /C01236: route R1 has no Stop 2/);
+  assert.match(why, /C01237: route R9 has no Stop 1/);
+  assert.match(why, /C01238: the Pick Up text differs/);
+  assert.match(why, /C01234 appears twice/);
+  assert.ok(!p.studentStops.some((s) => s.admission_no === 'C01236' || s.admission_no === 'C01237'));
+  assert.strictEqual(p.studentStops.filter((s) => s.admission_no === 'C01234').length, 1);
 });
 
 test('no student name appears in any output', () => {
@@ -200,13 +200,13 @@ test('layout setting: defaults to long; long layout still works; bad value refus
   assert.strictEqual(d.ok, true); assert.strictEqual(d.layout, 'long');
 });
 
-test('12,000-row students fixture parses fast', () => {
+test('9,000-row students fixture parses fast', () => {
   const w = world();
   const rows = [STUDENTS[0], STUDENTS[1]];
-  for (let i = 0; i < 12000; i++) rows.push([i, 'C0' + String(10000 + i), 'Kid ' + i, '5', 'A', 'R1', 1 + (i % 4), '', '', '', '']);
+  for (let i = 0; i < 9000; i++) rows.push([i, 'C0' + String(1000 + i), 'Kid ' + i, '5', 'A', 'R1', 1 + (i % 4), '', '', '', '']);
   const t0 = Date.now();
   const p = parse(w, ROUTES, rows);
   const ms = Date.now() - t0;
-  assert.ok(p.studentStops.length > 8000);
+  assert.ok(p.studentStops.length > 6000, 'got ' + p.studentStops.length);
   assert.ok(ms < 1000, 'took ' + ms + ' ms');
 });

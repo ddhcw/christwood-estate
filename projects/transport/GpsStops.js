@@ -57,14 +57,14 @@ function gpsCleanText_(v, max) {
 }
 
 /**
- * Admission number -> 'C0nnnnn', or '' when it cannot be read. Accepts C0nnnnn in any case,
- * five bare digits (a spreadsheet may have dropped "C0") and six digits starting with 0.
+ * Admission number -> 'C0nnnn' (C0 and four digits, e.g. C03421), or '' when it cannot be read. Accepts it in any case,
+ * four bare digits (a spreadsheet may have dropped "C0") and five digits starting with 0.
  */
 function gpsNormAdmission_(v) {
   var s = gpsStr_(v).replace(/\s+/g, '').toUpperCase();
-  if (/^C0\d{5}$/.test(s)) return s;
-  if (/^\d{5}$/.test(s)) return 'C0' + s;
-  if (/^0\d{5}$/.test(s)) return 'C' + s;
+  if (/^C0\d{4}$/.test(s)) return s;
+  if (/^\d{4}$/.test(s)) return 'C0' + s;
+  if (/^0\d{4}$/.test(s)) return 'C' + s;
   return '';
 }
 
@@ -193,7 +193,7 @@ function parseStopImport(rows, map, opts) {
     // Student stop.
     if (adm) {
       var an = gpsNormAdmission_(adm);
-      if (!an) { bad('Admission number is not in C0nnnnn form, not imported'); return; }
+      if (!an) { bad('Admission number is not in C0nnnn form, not imported'); return; }
       var sName = gpsCleanText_(val(r, 'student_stop')) || name;
       if (!sName) { bad('Student ' + an + ' has no stop name'); return; }
       if (!session) { bad('Student ' + an + ': session ' + (sessRaw ? 'is not recognised' : 'is blank')); return; }
@@ -330,7 +330,7 @@ function parseWideStudentStops(values, tripsInput, routeStops, opts) {
     if (!admRaw && !route && !stopRaw) continue;
     function bad(reason) { out.unmapped.push({ row: n, reason: reason }); }
     var an = gpsNormAdmission_(admRaw);
-    if (!an) { bad('Admission number is not in C0nnnnn form, not imported'); continue; }
+    if (!an) { bad('Admission number is not in C0nnnn form, not imported'); continue; }
     if (!route && !stopRaw) continue;   // no morning bus for this student
     if (!route) { bad('Student ' + an + ': morning route is blank'); continue; }
     var sm = /^(?:stop\s*)?(\d+)$/i.exec(stopRaw);
