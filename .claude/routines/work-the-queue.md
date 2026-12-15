@@ -134,6 +134,13 @@ folder in this repo. If it does not:
 2. Remove `approved`, add `blocked`, apply the Release rule, and stop. No
    branch, no PR.
 
+Also check that `projects/<slug>/MOVED.md` does not exist. If it does, the
+project has moved to its own repo. Post ONE comment that names the repo written
+in that file (the line starting `Repo:`; copy it exactly, never guess), end it
+with a `verdict` marker (`"verdict":"NO-HOME"`), remove `approved`, add
+`blocked`, apply the Release rule, and stop. No branch, no PR. This holds even
+if the folder has other files.
+
 Never use `NEEDS-INFO` or `FAILED` for this: the problem is where the work was
 sent, not a missing detail or a crash.
 
@@ -298,7 +305,7 @@ A `verdict` marker also carries a `"verdict"` field:
   `EXISTING-TICKET` (hand-written ticket, ticket-writer not run),
   `INVESTIGATE` (investigate-only), `BLOCKED-RFC` (RFC not Accepted),
   `FAILED` (claimed, then failed before any other verdict was posted),
-  `NO-HOME` (the project has no `projects/<slug>/` in this repo, Step 2a).
+  `NO-HOME` (the project has no `projects/<slug>/` in this repo, or the folder holds a `MOVED.md`, Step 2a).
 - A `verdict` marker is posted for EVERY ticket the run starts, exactly once.
   The per-window cap in Step 2 counts these. A ticket that fails after already
   getting a verdict (for example READY, then the implementer crashes) does not
