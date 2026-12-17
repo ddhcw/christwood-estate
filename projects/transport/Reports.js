@@ -290,11 +290,18 @@ function weeklyDigest() {
   rows.push(['TOTAL', Math.round(tKm).toLocaleString(),
              sym + Math.round(tFuel).toLocaleString(), sym + Math.round(tMaint).toLocaleString(), '']);
 
-  var body = sec_('🚌 The last 7 days (km approximate)', ['Vehicle', 'Km', 'Fuel', 'Maintenance', 'Days off road'], rows);
-
-  // Vehicles to watch (same signal as the dashboard).
+  // Vehicles to watch (same signal as the dashboard) — computed here, ahead of
+  // its own section below, so the glanceable overview can show the count.
   const summary = computeSummaryRows_();
   const watch = computeWatchList_(summary.byVehicle, summary.regOf, settings);
+
+  var body = sec_('📋 Overview',
+    ['Total Km', 'Total Fuel Spend', 'Total Maintenance Spend', 'Vehicles to Watch'],
+    [[Math.round(tKm).toLocaleString(), sym + Math.round(tFuel).toLocaleString(),
+      sym + Math.round(tMaint).toLocaleString(), watch.length]]);
+
+  body += sec_('🚌 The last 7 days (km approximate)', ['Vehicle', 'Km', 'Fuel', 'Maintenance', 'Days off road'], rows);
+
   if (watch.length) {
     body += sec_('🚨 Vehicles to watch', ['Vehicle', 'Why'],
       watch.map(function (w) { return [w.reg_no, w.reasons.join('; ')]; }));
@@ -358,7 +365,12 @@ function monthlyReport() {
               sym + Math.round(tMaint).toLocaleString(),
               tKm > 0 ? sym + ((tFuel + tMaint) / tKm).toFixed(2) + '/km' : '—', tDown || '']);
 
-  var body = sec_('📊 ' + monthLabel_(mk) + ' — per vehicle',
+  var body = sec_('📋 Overview',
+    ['Total Km (measured)', 'Total Fuel Spend', 'Total Maintenance Spend', 'Vehicles With No Odometer Data'],
+    [[Math.round(tKm).toLocaleString(), sym + Math.round(tFuel).toLocaleString(),
+      sym + Math.round(tMaint).toLocaleString(), blind]]);
+
+  body += sec_('📊 ' + monthLabel_(mk) + ' — per vehicle',
     ['Vehicle', 'Km', 'Fuel', 'Efficiency', 'Maintenance', 'Total cost', 'Days off road'], table);
   if (blind) {
     body += '<p style="color:#8A8398;font-size:13px">🚫 ' + blind + ' vehicle(s) had no working odometer this ' +
