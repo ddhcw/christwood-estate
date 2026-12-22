@@ -211,8 +211,13 @@
             if (trackLayer) L.polyline(s.pts, { color: '#1e3a5f', weight: 4, dashArray: s.dashed ? '4 10' : null }).addTo(trackLayer);
           });
           (res.stops || []).forEach(function (s) {
-            if (trackLayer && s.radius_m) L.circle([s.lat, s.lon], { radius: s.radius_m, color: '#6b4a00', weight: 2, fillOpacity: .15 }).addTo(trackLayer)
-              .bindTooltip(s.stop_name);
+            if (trackLayer && s.radius_m) {
+              // B-3: a DOM element, never a string (Leaflet parses string tooltips as HTML).
+              var tip = document.createElement('div');
+              tip.textContent = String(s.stop_name == null ? '' : s.stop_name);
+              L.circle([s.lat, s.lon], { radius: s.radius_m, color: '#6b4a00', weight: 2, fillOpacity: .15 }).addTo(trackLayer)
+                .bindTooltip(tip);
+            }
           });
           $('tracksum').textContent = (res.segments && res.segments.length ? all.length + ' points, ' + dashed + ' gap' + (dashed === 1 ? '' : 's') + '. ' : 'No points recorded today. ') +
             (res.down ? 'Tracking service unreachable; showing the last copy' + (res.data_as_of_text ? ' as of ' + res.data_as_of_text : '') + '.' : '');

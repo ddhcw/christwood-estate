@@ -68,12 +68,48 @@ Bus {{Bus}} left school at {{Time}} on {{Date}} ({{Session}}).
 
 ## Open question Q15: language (not decided here)
 
-The PRD (§6.3f) lists three options: English only (an exception to the estate rule, recorded in the GCM RFC); one bilingual message; or a per-family language preference (a library change). The PRD recommends the bilingual message, subject to native-speaker review. If the school chooses it, only the Body changes, for example a second line in Tamil under the English one. A suggested shape, **wording to be written and reviewed by a native speaker, not by this ticket**:
+**Rows 1 and 2 above stay English-only. They are the only active rows.** GCM at Christwood is English-only (Q8). Nothing below is to be applied until the school decides Q15.
+
+The PRD (§6.3f) lists three options: English only (an exception to the estate rule, recorded in the GCM RFC); one bilingual message; or a per-family language preference (a library change). The PRD recommends the bilingual message, subject to native-speaker review.
+
+### DRAFT, NOT FOR APPLYING: bilingual body variants (Q15 option 2)
+
+**Status: DRAFT. NEEDS native-speaker review and safeguarding review before anyone sees it.** The Tamil and Tanglish wording is a machine-written first draft. The source of truth is the `Notify_Strings` tab in the transport workbook (seeded by `setupGpsTabs`, ticket G-K, keys `bus_reached_school` and `bus_left_school`); if the school picks option 2, generate the Body from the current cells of that tab, not from this file. The placeholders are the same four in every language, so the feeder needs no change. `{{Shadow Ref?}}` stays on its own last line.
+
+Row 1 variant, `cw-bus-reached-school`, English plus Tamil (script):
 
 ```
 Bus {{Bus}} reached school at {{Time}} on {{Date}} ({{Session}}).
-<Tamil line with the same four placeholders, written and reviewed by a native speaker>
+பஸ் {{Bus}} {{Date}} அன்று {{Time}} மணிக்கு பள்ளிக்கு வந்து சேர்ந்தது ({{Session}}).
 {{Shadow Ref?}}
 ```
 
-The placeholders stay the same four, so the feeder needs no change. `Notify_Strings` in the transport workbook already holds en, ta and ta-Latn for the app's own use.
+Row 1 variant, English plus Tanglish:
+
+```
+Bus {{Bus}} reached school at {{Time}} on {{Date}} ({{Session}}).
+Bus {{Bus}}, {{Time}}-ku school-ku vandhuduchu. {{Date}} ({{Session}}).
+{{Shadow Ref?}}
+```
+
+Row 2 variant, `cw-bus-left-school`, English plus Tamil (script):
+
+```
+Bus {{Bus}} left school at {{Time}} on {{Date}} ({{Session}}).
+பஸ் {{Bus}} {{Date}} அன்று {{Time}} மணிக்கு பள்ளியிலிருந்து புறப்பட்டது ({{Session}}).
+{{Shadow Ref?}}
+```
+
+Row 2 variant, English plus Tanglish:
+
+```
+Bus {{Bus}} left school at {{Time}} on {{Date}} ({{Session}}).
+Bus {{Bus}}, {{Time}}-ku school-la irundhu kelambiduchu. {{Date}} ({{Session}}).
+{{Shadow Ref?}}
+```
+
+Notes for whoever decides Q15: `{{Session}}` is always the English label (`Morning pickup`, `Afternoon drop`, `Evening drop`), because the feeder's allow-list gives only that form, so it appears in English inside the Tamil line. A second line makes the message longer. Per-family language choice (option 3) needs a GCM library change and is not drafted.
+
+### Stop-level templates: not drafted
+
+`cw-bus-approaching` and `cw-bus-previous-stop` have no template rows, in any language, because Gate L has not passed (PRD §6.3c). Their `Notify_Strings` rows exist in the transport workbook only so the strings are reviewed early; nothing sends them.

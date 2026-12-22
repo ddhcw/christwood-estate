@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bus notifications review</title>
+  <!-- System fonts only. No student names or admission numbers are ever sent to this page. -->
+  <style>
+    :root {
+      --ink:#14213a; --muted:#44506a; --bg:#f4f6fa; --card:#ffffff; --line:#c9d2e0; --blue:#1e3a5f;
+      --err-bg:#fad9d9; --err-fg:#7a1f1f; --pen-bg:#fcf0d6; --pen-fg:#6b4a00;
+      --stale-bg:#e4e7ea; --stale-fg:#3d4650; --done-bg:#ddf3e4; --done-fg:#1d5a33;
+    }
+    * { box-sizing:border-box; }
+    html, body { margin:0; padding:0; background:var(--bg); color:var(--ink);
+      font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:16px; line-height:1.4; }
+    .wrap { max-width:640px; margin:0 auto; padding:0 16px 48px; overflow-x:hidden; }
+    header { position:sticky; top:0; z-index:10; background:var(--bg); padding:12px 0 8px; display:flex; gap:12px; align-items:center; }
+    header .t { flex:1; min-width:0; }
+    h1 { font-size:20px; margin:0; color:var(--blue); }
+    h2 { font-size:18px; margin:0 0 4px; color:var(--blue); }
+    #asof, .why { font-size:14px; color:var(--muted); }
+    button { font:inherit; min-height:44px; min-width:44px; padding:0 16px; border:0; border-radius:10px; background:var(--blue); color:#fff; font-weight:600; cursor:pointer; }
+    button.ghost { background:#e3e8f1; color:var(--ink); }
+    button:disabled { opacity:.6; cursor:default; }
+    input { font:inherit; min-height:44px; padding:0 10px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); width:100%; }
+    label { display:block; font-weight:600; margin:8px 0 4px; }
+    #banner { display:none; border-radius:10px; padding:10px 12px; margin:8px 0; font-weight:600; background:var(--err-bg); color:var(--err-fg); }
+    #progress { margin:16px 0; }
+    #progress .bar { height:6px; border-radius:3px; background:var(--line); overflow:hidden; }
+    #progress .bar i { display:block; height:100%; width:40%; background:var(--blue); animation:slide 1.2s infinite ease-in-out; }
+    @keyframes slide { 0% { margin-left:-40%; } 100% { margin-left:100%; } }
+    #msg { display:none; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 16px; margin:16px 0; font-size:18px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin:12px 0; }
+    ul { list-style:none; padding:0; margin:0; }
+    li.ev { border-top:1px solid var(--line); padding:12px 0; }
+    li.ev:first-child { border-top:0; }
+    .row1 { display:flex; align-items:center; gap:8px; justify-content:space-between; flex-wrap:wrap; }
+    .nm { font-weight:700; }
+    .txt { margin:6px 0; }
+    .badge { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:4px 12px; font-weight:700; font-size:15px; min-height:32px; }
+    .badge.done { background:var(--done-bg); color:var(--done-fg); }
+    .badge.pending { background:var(--pen-bg); color:var(--pen-fg); }
+    .badge.error { background:var(--err-bg); color:var(--err-fg); }
+    .badge.stale { background:var(--stale-bg); color:var(--stale-fg); }
+    .facts { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; font-size:15px; }
+    .facts b { display:block; font-size:13px; color:var(--muted); font-weight:600; }
+    .rep { font-size:15px; margin-top:8px; }
+    .rep li { padding:3px 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="t">
+        <h1>Bus notifications review</h1>
+        <div id="asof" aria-live="polite">Data as of --:--</div>
+      </div>
+      <button id="refresh" type="button" aria-label="Refresh now">Refresh</button>
+    </header>
+    <div id="banner" role="alert"></div>
+    <div id="progress" aria-live="polite"><div>Loading...</div><div class="bar"><i></i></div></div>
+    <div id="msg" role="alert"></div>
+
+    <div id="app" style="display:none">
+      <div class="card">
+        <label for="day">Date</label>
+        <input id="day" type="date">
+        <div id="summary" class="why" aria-live="polite"></div>
+      </div>
+      <div id="runs"></div>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var role = 'view', busy = false;
+    var ICON = { done: '✓', pending: '⏳', error: '✕', stale: '○' };
+    var LABEL = { local_only: 'Local only', pending_feed: 'Pending', suppressed: 'Suppressed', sent: 'Sent', done: 'Done', failed: 'Failed', expired: 'Expired', mixed: 'Mixed' };
+    var EVT = { bus_approaching: 'Bus approaching', bus_at_previous_stop: 'Bus at previous stop', bus_reached_school: 'Bus reached school', bus_left_school: 'Bus left school' };
+
+    function el(tag, cls, text) {
+      var e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined && text !== null) e.textContent = text;
+      return e;
+    }
+    function setBanner(text) {
+      var d = $('banner');
+      d.textContent = text || ''; d.style.display = text ? 'block' : 'none';
+    }
+    function showMessage(text) {
+      $('progress').style.display = 'none'; $('app').style.display = 'none';
+      var m = $('msg'); m.textContent = text; m.style.display = 'block';
+    }
+    function signed(n, unit) { return n === null || n === undefined ? 'not recorded' : (n > 0 ? '+' : '') + n + ' ' + unit; }
+    function fact(label, value) { var d = el('div'); d.appendChild(el('b', null, label)); d.appendChild(document.createTextNode(value)); return d; }
+
+    function renderEvent(ev) {
+      var li = el('li', 'ev');
+      var r1 = el('div', 'row1');
+      r1.appendChild(el('span', 'nm', (EVT[ev.event_type] || ev.event_type) + (ev.stop_name || ev.stop_id ? ' - ' + (ev.stop_name || ev.stop_id) : '')));
+      var b = el('span', 'badge ' + ev.status_class, (ICON[ev.status_class] || '') + ' ' + (LABEL[ev.status] || ev.status));
+      r1.appendChild(b);
+      li.appendChild(r1);
+      li.appendChild(el('div', 'txt', ev.text));
+      var f = el('div', 'facts');
+      f.appendChild(fact('Time', ev.created_text || '--:--'));
+      f.appendChild(fact('Students', String(ev.targets)));
+      f.appendChild(fact('Mode', ev.mode || 'not recorded'));
+      f.appendChild(fact('ETA error', signed(ev.eta_error_min, 'min')));
+      f.appendChild(fact('GCM latency', ev.gcm_latency_s === null ? 'not recorded' : ev.gcm_latency_s + ' s'));
+      f.appendChild(fact('Suppressed because', ev.suppressed_reason || 'not suppressed'));
+      li.appendChild(f);
+      return li;
+    }
+
+    function renderRun(run) {
+      var c = el('div', 'card');
+      c.appendChild(el('h2', null, 'Trip ' + (run.trip_code || run.trip_run_id)));
+      c.appendChild(el('div', 'why', (run.session || '').replace(/_/g, ' ').toLowerCase() + ' - ' + run.events.length + ' event(s)'));
+      var ul = el('ul'); run.events.forEach(function (ev) { ul.appendChild(renderEvent(ev)); });
+      c.appendChild(ul);
+      if (role === 'manage' && run.trip_code) {
+        var btn = el('button', 'ghost', 'Replay events (dry run)');
+        btn.type = 'button'; btn.style.marginTop = '8px';
+        var out = el('div', 'rep'); out.setAttribute('aria-live', 'polite');
+        btn.onclick = function () {
+          btn.disabled = true; out.textContent = 'Checking...';
+          google.script.run.withSuccessHandler(function (r) {
+            btn.disabled = false; out.textContent = '';
+            if (!r || r.ok !== true) { out.textContent = (r && r.error) || 'Could not run.'; return; }
+            var ul2 = el('ul');
+            [r.events + ' event(s), ' + r.existing_rows + ' row(s) checked. Nothing was written.',
+             'Would add: ' + r.would_add, 'Would change status: ' + r.would_change_status,
+             'Unchanged: ' + r.unchanged, 'No longer match a student: ' + r.would_orphan]
+              .concat((r.changes || []).map(function (x) { return x.rows + ' x ' + x.change; }))
+              .concat(r.notes || []).concat([r.limits])
+              .forEach(function (t) { ul2.appendChild(el('li', null, t)); });
+            out.appendChild(ul2);
+          }).withFailureHandler(function () { btn.disabled = false; out.textContent = 'Could not reach the server.'; })
+            .gpsReplayDryRun(run.trip_code, $('day').value);
+        };
+        c.appendChild(btn); c.appendChild(out);
+      }
+      return c;
+    }
+
+    function load() {
+      if (busy) return;
+      busy = true; setBanner('');
+      $('refresh').disabled = true;
+      google.script.run.withSuccessHandler(function (res) {
+        busy = false; $('refresh').disabled = false; $('progress').style.display = 'none';
+        if (!res || res.ok !== true) { showMessage((res && res.error) || 'Could not load.'); return; }
+        role = res.role || 'view';
+        $('msg').style.display = 'none'; $('app').style.display = 'block';
+        $('asof').textContent = 'Data as of ' + (res.as_of_text || '--:--') + (res.latest_event_text ? ' (latest event ' + res.latest_event_text + ')' : '');
+        if (!$('day').value) $('day').value = res.date;
+        var runs = $('runs'); runs.textContent = '';
+        if (res.empty) {
+          $('summary').textContent = '';
+          var c = el('div', 'card');
+          c.appendChild(el('h2', null, 'No events on ' + res.date));
+          c.appendChild(el('div', 'why', 'No bus notifications were logged for this date. Mode now: ' + res.mode_now + '. If a bus ran, check the tracking service and Student_Trip_Stops.'));
+          runs.appendChild(c); return;
+        }
+        $('summary').textContent = res.totals.runs + ' trip run(s), ' + res.totals.events + ' event(s), ' + res.totals.targets + ' student notifications, ' + res.totals.suppressed + ' suppressed. Mode now: ' + res.mode_now + '.';
+        res.runs.forEach(function (r) { runs.appendChild(renderRun(r)); });
+      }).withFailureHandler(function () {
+        busy = false; $('refresh').disabled = false; $('progress').style.display = 'none';
+        setBanner('Could not reach the server. Showing what was loaded before, if anything.');
+      }).getGpsShadow($('day').value || '');
+    }
+    $('refresh').onclick = load;
+    $('day').onchange = load;
+    load();
+  })();
+  </script>
+</body>
+</html>

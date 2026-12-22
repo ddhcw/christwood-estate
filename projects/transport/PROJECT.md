@@ -141,6 +141,15 @@ Columns are listed in the order and spelling of `HEADERS` in `Setup.js`. The cod
 - Every save writes one `GPS_Access_Log` row first (`stop_save:`, `stop_draft:` or `stop_import:` plus values); the save is refused if that row cannot be written.
 - Tests: `cd projects/transport && node --test test/`. Not verified here: the Apps Script runtime, the real Worker, a browser, or the school sheet.
 
+## Notification strings (en, ta, ta-Latn) - G-K
+
+- Tab `Notify_Strings` (`key`, `en`, `ta`, `ta-Latn`, `notes`), seeded by `setupGpsTabs` from `GPS_NOTIFY_STRINGS` in `GpsSetup.js`. One row per event type: `bus_reached_school`, `bus_left_school`, `bus_approaching`, `bus_at_previous_stop`. Placeholders are `{{Bus}} {{Session}} {{Time}} {{Date}}`, plus `{{ETA}}` (approaching, previous stop) and `{{Previous Stop}}` (previous stop only). Every language of a row has the same set (tested).
+- Seeding adds a missing key only. It never rewrites a row that exists, so an edited cell survives every re-run; delete a row to get the shipped wording back on the next run. Columns are found by header name.
+- Wording rules (PRD 6.3d): describe the bus, not the child; the student's own stop is never named (only the previous stop, a route landmark); no links, no student placeholder, no free text. `{{Session}}` always arrives as the English label.
+- **The `ta` and `ta-Latn` text is a draft. Every row's `notes` says `NEEDS native-speaker review before parents see it`. Do not turn on any Tamil delivery until a native speaker and the safeguarding lead have signed it off.**
+- Nothing reads this tab yet: GCM is English-only (Q8), so the two school-event GCM templates use English only (`docs/gcm-requests/TEMPLATES-rows.md` at the repo root). Tamil in GCM is open question Q15; the draft bilingual variants are in that file, marked DRAFT. The stop-level rows are seeded for review only; no GCM template exists for them until Gate L.
+- Tests: `test/gps-strings.test.js` (placeholder parity, no URL or student placeholder, seeding twice adds nothing, an edited cell survives). Not verified here: the Apps Script runtime, real Sheets, or any native-speaker judgement.
+
 ## Config and secrets
 
 Secrets live in Script Properties, never in source. The Fleet menu sets them.
@@ -213,3 +222,11 @@ Fuel reports go to `Fleet Fuel Reports`. Attendance PDFs go to `Fleet Attendance
 - Whether the three Drive folders exist, and how many backup copies are actually kept.
 - Whether the broad `spreadsheets` OAuth scope is still needed beside `spreadsheets.currentonly`. The manifest requests both.
 - Whether any errors reach the Ops Alerts Chat space. The code has no call to it.
+
+## Shadow review view — G-H
+
+- Page: `<signed-in deployment>/exec?page=gps-shadow` (`GpsShadowPage.html`, `GpsShadow.js`; the page cannot share a name with the script file). Role `view` is enough (R41); `getGpsShadow(date)` starts with `gpsRequire_('view')` and writes a `GPS_Access_Log` row (`shadow:<date>`). It does not need `gps_enabled`, so shadow output can be reviewed before the live view is on.
+- Shows, per trip run (default today, any date): each event with its English text (from `Notify_Strings`, `en` column; tries the keys `<event_type>`, `notify_<event_type>`, `notify.<event_type>`, `parent_<event_type>`, otherwise says the text is missing), how many students it went to (a COUNT; no names, admission numbers or dedupe keys are returned), mode, status, suppression reason, ETA error (log's `eta_error_min`, else `actual_crossing_at` minus `created_at + eta_minutes`; positive = later than predicted) and GCM latency (`latency_s`, else `gcm_sent_at` minus `gcm_queued_at`). Several students on one event show the median. A day with no rows shows an empty-state card. "Data as of HH:MM" is the read time.
+- Manual twin: Fleet > Replay events for a trip (dry run), and the button on each run for managers (`gpsReplayDryRun(tripCode, date)`, manage role, writes only the audit row `replay_dry:...`). It rebuilds each event from its existing log rows, runs the existing fan-out (`gpsEvFanOut_`) against the current `Student_Trip_Stops` and Settings, and reports counts: would add, would change status, unchanged, no longer match a student. It never writes the log. It does NOT re-derive crossings from GPS pings: that needs the Worker trip engine (R34).
+- Assumptions: log time columns are `yyyy-MM-dd HH:mm[:ss]` in Asia/Kolkata, epoch ms or seconds, or ISO with an offset. `Notify_Strings` key naming is not fixed yet (another ticket owns the seed).
+- Tests: `test/gps-shadow.test.js`. Not verified here: the Apps Script runtime, a browser, real log data.
