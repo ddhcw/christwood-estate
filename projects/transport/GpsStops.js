@@ -277,6 +277,7 @@ function gpsParseWide_(values, trips) {
   if (out.missing.length) return out;
   out.mapping = { admission_no: hdr[admCol], route_no: hdr[routeCol], sequence: hdr[stopCol], stop_name: hdr[pickCol] };
 
+  var sheetAdms = out.sheetAdmissions = {};
   var codesByRoute = {};
   (trips || []).forEach(function (t) {
     if (gpsIsOff_(t.active) || gpsStr_(t.session) !== GPS_WIDE_SESSION) return;
@@ -285,27 +286,22 @@ function gpsParseWide_(values, trips) {
     codesByRoute[k] = codesByRoute[k] || [];
     if (codesByRoute[k].indexOf(code) < 0) codesByRoute[k].push(code);
   });
-  var stopSeen = {}, studentSeen = {}, admSeen = {}, noTrip = {}, noTripList = [], byTrip = {}, tripList = [];
+  var stopSeen = {}, studentSeen = {}, admRows = {}, noTrip = {}, noTripList = [], byTrip = {}, tripList = [];
   for (var i = subIdx + 1; i < values.length; i++) {
     var row = values[i] || [], n = i + 1;
     var admRaw = gpsStr_(row[admCol]), route = gpsStr_(row[routeCol]), stopRaw = gpsStr_(row[stopCol]);
     var name = gpsCleanText_(row[pickCol]);
+    var an = gpsNormAdmission_(admRaw);
+    if (an) sheetAdms[an] = true;
     if (!route && !stopRaw && !name) continue;   // empty row, or no morning bus for this student
     function bad(reason) { out.unmapped.push({ row: n, reason: reason }); }
-    var an = gpsNormAdmission_(admRaw);
     // Identity is the FULL cleaned address: two long addresses must never merge by truncation.
     var full = gpsCleanText_(row[pickCol], 100000);
     var usable = full.length >= GPS_PICKUP_MIN_LEN && !GPS_PLACEHOLDER_RE.test(full);
     var key = usable ? gpsNormStopName_(full) : '';
     var rk = gpsRouteKey_(route);
-    // Duplicate admissions are compared before any route check, so no row hides another.
-    if (an && route) {
-      var prev = admSeen[an];
-      if (!prev) admSeen[an] = { rk: rk, key: key, row: n };
-      else if (prev.rk !== rk || (prev.key && key && prev.key !== key)) {
-        bad('Student ' + an + ' appears twice with a different route or Pick Up (also row ' + prev.row + '), check which row is right. At most the first usable row is imported');
-      }
-    }
+    // Duplicate admissions are collected before any check, so no row hides another.
+    if (an && route) (admRows[an] = admRows[an] || []).push({ rk: rk, key: key, row: n, numbered: /^(?:stop\s*)?0*[1-9]\d*$/i.test(stopRaw) });
     if (!route) { bad((an ? 'Student ' + an + ': ' : '') + 'morning route is blank, not imported'); continue; }
     var codes = codesByRoute[rk] || [], tripCode = codes.length === 1 ? codes[0] : '';
     if (!tripCode) {
@@ -333,6 +329,17 @@ function gpsParseWide_(values, trips) {
       if (num < e.num) e.num = num;
     }
   }
+
+  // Each admission's rows are compared with its first VALID row, not with whatever came first.
+  Object.keys(admRows).forEach(function (an) {
+    var list = admRows[an];
+    var ref = list.filter(function (x) { return x.key && x.numbered; })[0] || list.filter(function (x) { return x.key; })[0] || list[0];
+    list.forEach(function (x) {
+      if (x === ref || (x.rk === ref.rk && !(x.key && ref.key && x.key !== ref.key))) return;
+      out.unmapped.push({ row: x.row, reason: 'Student ' + an + ' appears twice with a different route or Pick Up (also row ' + ref.row +
+        '), check which row is right. At most the first usable row is imported' });
+    });
+  });
 
   tripList.forEach(function (t) {
     t.list.sort(function (a, b) { return a.num - b.num || a.order - b.order; });
@@ -395,6 +402,7 @@ function gpsPlanStopImport_(parsed, existing, nowText, editor) {
     plan.unmapped.push({ row: 0, reason: 'Trip ' + code + ': none of its new stops were added to Trip_Stops, because they do not fit in Stop no. order with the stops already there. ' +
       'Add them on Trip_Stops by hand and renumber the sequence column: ' + blocked[code].join('; ') });
   });
+  if (wide) plan.unmapped = plan.unmapped.concat(gpsOrderProblems_(parsed, existing), gpsStaleStudents_(parsed, existing));
   (parsed.tripStops || []).forEach(function (t) {
     var id = idByKey[t.stop_key];
     if (blocked[t.trip_code] && !haveTrip[t.trip_code + '|' + id]) return;
@@ -473,6 +481,57 @@ function gpsMisfitTrips_(parsed, existing, idByKey) {
       return w.id + ' (students ' + adms.join(', ') + ')';
     });
   });
+  return out;
+}
+
+/**
+ * wide_route: trips whose existing Trip_Stops sequence contradicts the sheet's Stop no. order,
+ * checked whether or not there is anything new. Stops the sheet does not have are left out.
+ */
+function gpsOrderProblems_(parsed, existing) {
+  var nameById = {}, noByTrip = {}, rowsByTrip = {};
+  (existing.stops || []).forEach(function (s) { nameById[gpsStr_(s.stop_id)] = gpsNormStopName_(s.stop_name); });
+  (parsed.tripStops || []).forEach(function (t) { (noByTrip[t.trip_code] = noByTrip[t.trip_code] || {})[t.stop_key] = t.stop_no; });
+  (existing.tripStops || []).forEach(function (t) {
+    var code = gpsStr_(t.trip_code), id = gpsStr_(t.stop_id), seq = gpsStr_(t.sequence);
+    var no = (noByTrip[code] || {})[nameById[id]];
+    if (no === undefined || seq === '' || !isFinite(Number(seq))) return;
+    (rowsByTrip[code] = rowsByTrip[code] || []).push({ id: id, seq: Number(seq), no: no });
+  });
+  var out = [];
+  Object.keys(rowsByTrip).forEach(function (code) {
+    var rows = rowsByTrip[code];
+    var wrong = rows.filter(function (a) {
+      return rows.some(function (b) { return (a.seq < b.seq && a.no > b.no) || (a.seq > b.seq && a.no < b.no); });
+    }).sort(function (a, b) { return a.seq - b.seq; });
+    if (wrong.length) {
+      out.push({ row: 0, reason: 'Trip ' + code + ': the order on Trip_Stops does not match the Stop no. order on the school sheet for stops ' +
+        wrong.map(function (w) { return w.id; }).join(', ') + '. Nothing was changed, correct the sequence column by hand' });
+    }
+  });
+  return out;
+}
+
+/**
+ * wide_route: active morning Student_Trip_Stops rows that this sheet cannot confirm, either
+ * because every sheet row for the child was skipped or because the child is not on the sheet.
+ * One line each with all the admission numbers, so the report limit cannot drop any.
+ */
+function gpsStaleStudents_(parsed, existing) {
+  var onSheet = parsed.sheetAdmissions;
+  if (!onSheet) return [];   // the columns could not be read, so nothing can be said
+  var usable = {}, seen = {}, skipped = [], gone = [];
+  (parsed.studentStops || []).forEach(function (s) { usable[s.admission_no] = true; });
+  (existing.studentStops || []).forEach(function (s) {
+    var an = gpsNormAdmission_(s.admission_no);
+    if (!an || seen[an] || gpsIsOff_(s.active) || gpsNormSession_(gpsStr_(s.session)) !== GPS_WIDE_SESSION) return;
+    seen[an] = true;
+    if (usable[an]) return;   // compared stop by stop by the planner
+    (onSheet[an] ? skipped : gone).push(an);
+  });
+  var out = [];
+  if (skipped.length) out.push({ row: 0, reason: skipped.length + ' student(s): old row still active, please check (the school sheet row could not be imported): ' + skipped.join(', ') });
+  if (gone.length) out.push({ row: 0, reason: gone.length + ' student(s): old row still active, please check (no longer on the school sheet): ' + gone.join(', ') });
   return out;
 }
 

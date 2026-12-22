@@ -260,6 +260,55 @@ test('morning group after the afternoon group, header case differing, is still r
   assert.strictEqual(p.studentStops.length, 1);
 });
 
+test('a child with an old row whose sheet row is now skipped is named at the top', () => {
+  const kids = ['C01001', 'C01002', 'C01003', 'C01004', 'C01005', 'C01006'];
+  const rows = [HDR, SUB].concat(kids.map((a, i) => kid(a, 'R1', i + 1, 'Road ' + i)));
+  const w = world({ students: rows });
+  call(w, 'gpsImportStops(true)');
+  const before = J(w.rows('Student_Trip_Stops'));
+  rows[2] = kid('C01001', 'R9', 1, 'Road 0');    // no active trip
+  rows[3] = kid('C01002', 'R1', 2, 'same');      // unusable Pick Up
+  rows[4] = kid('C01003', 'R1', '', 'Road 2');   // unusable number
+  rows[5] = kid('C01004', '', 4, 'Road 3');      // blank route
+  rows[6] = kid('C01005', '', '', '');           // no morning bus now
+  const r = call(w, 'gpsImportStops(true)');
+  assert.deepStrictEqual(J(w.rows('Student_Trip_Stops')), before);
+  assert.match(r.unmapped[0].reason, /^5 student\(s\): old row still active, please check.*could not be imported\): C01001, C01002, C01003, C01004, C01005$/);
+  assert.ok(!/Road|C01006/.test(r.unmapped[0].reason));
+  // two active trips on the route
+  fill(w.ss, 'Transport_Trips', [{ trip_code: 'T1B', session: 'MORNING_PICKUP', route_no: 'R1', active: 'Yes' }]);
+  assert.match(call(w, 'gpsImportStops(false)').unmapped[0].reason, /C01006/);
+});
+
+test('a child with an old row who left the sheet is counted and named', () => {
+  const rows = [HDR, SUB].concat(AB);
+  const w = world({ students: rows });
+  call(w, 'gpsImportStops(true)');
+  rows.pop();
+  assert.match(call(w, 'gpsImportStops(false)').unmapped[0].reason, /^1 student\(s\): old row still active.*no longer on the school sheet\): C01002$/);
+});
+
+test('renumbered stops already on a trip are reported even with nothing new', () => {
+  const rows = [HDR, SUB].concat(AB, [kid('C01003', 'R1', 15, 'Charlie Road')]);
+  const w = world({ students: rows });
+  call(w, 'gpsImportStops(true)');
+  const before = tripRows(w);
+  assert.strictEqual(call(w, 'gpsImportStops(false)').unmapped.length, 0);
+  rows[2] = kid('C01001', 'R1', 12, 'Alpha Road');   // now after Bravo (10), still before Charlie
+  const r = call(w, 'gpsImportStops(true)');
+  assert.deepStrictEqual(tripRows(w), before);
+  assert.strictEqual(r.counts.trip_stops_new, 0);
+  assert.strictEqual(r.unmapped.length, 1);
+  assert.match(r.unmapped[0].reason, /^Trip T1M: the order on Trip_Stops does not match.*for stops S001, S002\./);
+});
+
+test('duplicate rows are compared with the first valid row, not an earlier placeholder', () => {
+  const p = parse(world(), [HDR, SUB,
+    kid('C01001', 'R1', 1, 'same'), kid('C01001', 'R1', 2, 'Alpha Road'), kid('C01001', 'R1', 3, 'Bravo Road')]);
+  assert.strictEqual(at(p, 4), '');
+  assert.match(at(p, 5), /C01001 appears twice.*also row 4/);
+});
+
 test('the page shows every line the server returns', () => {
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'GpsStopsPage.html'), 'utf8');
   const src = /function renderImport\(res\) \{[\s\S]*?\n    \}\n/.exec(html)[0];
