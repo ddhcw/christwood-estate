@@ -98,7 +98,7 @@ test('blank or non-integer number, blank Pick Up, bad admission, blank route: re
   assert.match(at(p, 10), /C01008: morning stop number is not a whole number/);
   assert.match(at(p, 11), /C01009: morning Pick Up is blank/);
   assert.match(at(p, 12), /not in C0nnnn form/);
-  assert.match(at(p, 19), /C01001 appears twice.*row 3/);
+  assert.match(at(p, 19), /C01001 appears twice.*also row 3/);
   assert.match(at(p, 20), /C01014: morning route is blank/);
   assert.strictEqual(at(p, 16) + at(p, 17), '');
   const keys = p.stops.map((s) => s.key);
@@ -108,7 +108,7 @@ test('blank or non-integer number, blank Pick Up, bad admission, blank route: re
     ['C01001', 'C01002', 'C01003', 'C01004', 'C01005', 'C01006', 'C01013']);
 });
 
-test('a route without an active trip gives one summary line with a count, after the row problems', () => {
+test('a route without an active trip gives one summary line with a count, before the row problems', () => {
   const w = world();
   const p = parse(w);
   assert.deepStrictEqual(p.routeSummaries.map((u) => u.reason), [
@@ -116,7 +116,7 @@ test('a route without an active trip gives one summary line with a count, after 
     'Route R8: no active morning trip on Transport_Trips, 1 student(s) and their stops not imported']);
   assert.strictEqual(at(p, 13) + at(p, 14) + at(p, 15), '');
   const d = call(w, 'gpsImportStops(false)');
-  assert.deepStrictEqual(d.unmapped.slice(-2), p.routeSummaries);
+  assert.deepStrictEqual(d.unmapped.slice(0, 2), p.routeSummaries);
   assert.strictEqual(d.unmapped_total, p.unmapped.length + 2);
 });
 
@@ -126,7 +126,7 @@ test('route summaries survive the report limit', () => {
   rows.push(kid('C03000', 'R9', 1, 'Ghost Road'));
   const d = call(world({ students: rows }), 'gpsImportStops(false)');
   assert.strictEqual(d.unmapped.length, 200);
-  assert.match(d.unmapped[199].reason, /^Route R9:/);
+  assert.match(d.unmapped[0].reason, /^Route R9:/);
   assert.strictEqual(d.unmapped_total, 301);
 });
 
@@ -143,7 +143,7 @@ test('no student name in any output; no address in any reason', () => {
   const w = world();
   const d = call(w, 'gpsImportStops(false)');
   assert.ok(!/Test Child/.test(JSON.stringify(parse(w)) + JSON.stringify(d)));
-  assert.ok(!/place|gate|villa|ghost|corner|somewhere/i.test(d.unmapped.map((u) => u.reason).join('\n')));
+  assert.ok(!/\b(place|gate|villa|ghost|corner|somewhere)\b/i.test(d.unmapped.map((u) => u.reason).join('\n')));
   w.g.run('gpsImportStops(true)');
   assert.ok(!/Test Child/.test(JSON.stringify(w.ss.sheets.Student_Trip_Stops.data) + JSON.stringify(w.ss.sheets.Transport_Stops.data)));
 });
@@ -165,20 +165,113 @@ test('dry run writes nothing; apply twice creates no duplicates; students start 
   const b = call(w, 'gpsImportStops(true)');
   assert.strictEqual(b.counts.stops_new + b.counts.trip_stops_new + b.counts.student_stops_new, 0);
   assert.deepStrictEqual(sizes(), [4, 5, 7]);
-  assert.ok(!b.unmapped.some((u) => /already has sequence/.test(u.reason)));
+  assert.ok(!b.unmapped.some((u) => /none of its new stops|differs/.test(u.reason)));
 });
 
-test('re-run with a new earlier stop: the sequence clash is reported, not forced', () => {
-  const rows = STUDENTS.slice();
+const tripRows = (w) => J(w.rows('Trip_Stops')).filter((r) => r[0] === 'T1M');
+const reasons = (d) => d.unmapped.map((u) => u.reason).join('\n');
+/** Import `first`, then add `more` to the same tab and import again. */
+function rerun(first, more, between) {
+  const rows = [HDR, SUB].concat(first);
   const w = world({ students: rows });
   call(w, 'gpsImportStops(true)');
-  const before = J(w.rows('Trip_Stops'));
-  rows.push(kid('C01099', 'R1', 1, 'New First Place'));
+  if (between) between(w);
+  const before = tripRows(w);
+  rows.push(...more);
+  return { w, rows, before, r: call(w, 'gpsImportStops(true)') };
+}
+const AB = [kid('C01001', 'R1', 1, 'Alpha Road'), kid('C01002', 'R1', 10, 'Bravo Road')];
+
+test('re-run: new stops that would land after stops they precede are not added, none of them', () => {
+  const { w, before, r } = rerun(AB, [kid('C01003', 'R1', 3, 'Xray Road'), kid('C01004', 'R1', 5, 'Yankee Road'), kid('C01005', 'R1', 5, 'Yankee Road')]);
+  assert.deepStrictEqual(tripRows(w), before);
+  assert.strictEqual(r.counts.trip_stops_new, 0);
+  assert.match(r.unmapped[0].reason, /^Trip T1M: none of its new stops were added.*S003 \(students C01003\); S004 \(students C01004, C01005\)/);
+  assert.ok(!/Road/.test(r.unmapped[0].reason));
+});
+
+test('re-run: stops picked up after all existing ones are appended', () => {
+  const { w, r } = rerun(AB, [kid('C01003', 'R1', 20, 'Xray Road')]);
+  assert.strictEqual(r.counts.trip_stops_new, 1);
+  assert.deepStrictEqual(tripRows(w).map((x) => x[1]), [1, 2, 3]);
+  assert.strictEqual(r.unmapped.length, 0);
+});
+
+test('re-run: a school row after the new stops is fine; a free sequence after it is refused', () => {
+  const school = (seq) => (w) => {
+    fill(w.ss, 'Transport_Stops', [{ stop_id: 'SCH', stop_name: 'The School', kind: 'school' }]);
+    fill(w.ss, 'Trip_Stops', [{ trip_code: 'T1M', sequence: seq, stop_id: 'SCH' }]);
+  };
+  const more = [kid('C01003', 'R1', 20, 'Xray Road')];
+  assert.strictEqual(rerun(AB, more, school(99)).r.counts.trip_stops_new, 1);
+  assert.strictEqual(rerun(AB, more, school(2.5)).r.counts.trip_stops_new, 0);
+});
+
+test('re-run: a changed child is reported first and the row is left alone', () => {
+  const rows = [HDR, SUB].concat(AB, [kid('C01009', 'R9', 1, 'Ghost Road')]);
+  const w = world({ students: rows });
+  call(w, 'gpsImportStops(true)');
+  const before = J(w.rows('Student_Trip_Stops'));
+  rows[2] = kid('C01001', 'R1', 1, 'Bravo Road');
+  rows[3] = kid('C01002', 'R2', 10, 'Bravo Road');
   const r = call(w, 'gpsImportStops(true)');
-  assert.deepStrictEqual(J(w.rows('Trip_Stops')), before);
-  const i = r.unmapped.findIndex((u) => /already has sequence 1 .*not added to the trip/.test(u.reason));
-  assert.ok(i >= 0);
-  assert.ok(i < r.unmapped.findIndex((u) => /^Route R9:/.test(u.reason)), 'clash comes before route summaries');
+  assert.deepStrictEqual(J(w.rows('Student_Trip_Stops')), before);
+  assert.match(r.unmapped[0].reason, /^Student C01001: the stop or trip.*differs/);
+  assert.match(r.unmapped[1].reason, /^Student C01002: the stop or trip.*differs/);
+  assert.match(r.unmapped[2].reason, /^Route R9:/);
+  assert.ok(!/Road/.test(reasons(r)));
+});
+
+test('two active morning trips on a route: reported, no child of it imported', () => {
+  const w = world({ students: [HDR, SUB].concat(AB, [kid('C01003', 'R2', 1, 'Xray Road')]) });
+  fill(w.ss, 'Transport_Trips', [{ trip_code: 'T1B', session: 'MORNING_PICKUP', route_no: 'r1', active: 'Yes' }]);
+  const d = call(w, 'gpsImportStops(false)');
+  assert.deepStrictEqual([d.counts.stops_new, d.counts.student_stops_new], [1, 1]);
+  assert.match(d.unmapped[0].reason, /^Route R1: more than one active morning trip.*T1M, T1B.*2 student\(s\)/);
+});
+
+test('placeholder, short and over-long Pick Up values are reported and make no stop', () => {
+  const long = 'Long Street '.repeat(12);
+  const bad = ['"', "''", ',,', '〃', '-', '- do -', 'NA', 'N/A', 'n.a.', 'same', 'Same as above', 'ditto', 'abc', long + 'one', long + 'two'];
+  const d = parse(world(), [HDR, SUB].concat(bad.map((b, i) => kid('C0' + (2000 + i), 'R1', 1, b))));
+  assert.strictEqual(d.stops.length, 0);
+  assert.strictEqual(d.studentStops.length, 0);
+  assert.strictEqual(d.unmapped.length, bad.length);
+  assert.match(d.unmapped[bad.length - 1].reason, /longer than 120/);
+  const ok = parse(world(), [HDR, SUB, kid('C02001', 'R1', 1, 'BHEL'), kid('C02002', 'R1', 2, 'Sameer Nagar'), kid('C02003', 'R1', 3, 'தெற்கு தெரு')]);
+  assert.strictEqual(ok.stops.length, 3);
+});
+
+test('duplicate admission is reported when one row is on a route with no trip, either way round', () => {
+  [['R9', 'R1'], ['R1', 'R9']].forEach((routes) => {
+    const p = parse(world(), [HDR, SUB].concat(routes.map((rt) => kid('C01001', rt, 1, 'Alpha Road'))));
+    assert.match(at(p, 4), /C01001 appears twice.*also row 3/);
+    assert.strictEqual(p.studentStops.length, 1);
+  });
+});
+
+test('morning group after the afternoon group, header case differing, is still read', () => {
+  const p = parse(world(), [
+    ['ADMISSION', 'ROUTE NO.', 'STOP NO.', 'PICK UP', 'route no.', 'stop no.', 'pick up'],
+    ['', 'Afternoon/Evening', '', '', 'MORNING', '', ''],
+    ['C01001', 'R2', 9, 'Wrong Road', 'R1', 4, 'Alpha Road']]);
+  assert.deepStrictEqual(p.missing, []);
+  assert.deepStrictEqual(trip(p, 'T1M'), [[1, 'alpha road']]);
+  assert.strictEqual(p.studentStops.length, 1);
+});
+
+test('the page shows every line the server returns', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'GpsStopsPage.html'), 'utf8');
+  const src = /function renderImport\(res\) \{[\s\S]*?\n    \}\n/.exec(html)[0];
+  const node = () => ({ kids: [], appendChild(k) { this.kids.push(k); } });
+  const root = node();
+  const el = (tag, cls, text) => Object.assign(node(), { tag, text });
+  new Function('$', 'el', src + 'return renderImport;')(() => root, el)({
+    counts: {}, notes: [], missing_fields: [], unmapped_total: 130,
+    unmapped: Array.from({ length: 120 }, (_, i) => ({ row: 0, reason: 'line ' + i })) });
+  const items = root.kids.find((k) => k.tag === 'ul').kids;
+  assert.strictEqual(items.length, 121);
+  assert.strictEqual(items[120].text, 'and 10 more');
 });
 
 test('students tab blank: refused with a clear message, nothing written', () => {

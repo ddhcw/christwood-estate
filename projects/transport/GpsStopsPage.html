@@ -282,9 +282,9 @@
       }
       (res.notes || []).forEach(function (t) { d.appendChild(el('div', 'why', 'Note: ' + t + '.')); });
       d.appendChild(el('div', null, '⚠ ' + res.unmapped_total + ' row(s) could not be fully used.'));
-      var shown = Math.min(res.unmapped.length, 50);
+      var shown = res.unmapped.length;
       var ul = el('ul');
-      res.unmapped.slice(0, shown).forEach(function (u) { ul.appendChild(el('li', null, (u.row ? 'Row ' + u.row + ': ' : '') + u.reason)); });
+      res.unmapped.forEach(function (u) { ul.appendChild(el('li', null, (u.row ? 'Row ' + u.row + ': ' : '') + u.reason)); });
       if (res.unmapped_total > shown) ul.appendChild(el('li', 'why', 'and ' + (res.unmapped_total - shown) + ' more'));
       d.appendChild(ul);
     }
