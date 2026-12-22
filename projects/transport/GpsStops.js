@@ -6,7 +6,7 @@
  *                                              Student_Trip_Stops. Header-agnostic (Q12 is open):
  *                                              the Stop_Import_Map tab maps logical fields to the
  *                                              school sheet's real headers (long layout); the
- *                                              wide_route layout (G-G) reads the school's route sheet. apply !== true = dry run.
+ *                                              wide_route layout (G-M) reads the school's Students tab. apply !== true = dry run.
  *   2. mark        gpsMarkStop(stop, vehicle, overwrite)   saves the BUS PHONE's latest fix
  *   3. map tap     gpsTapStop(stop, lat, lon, overwrite)
  *   4. dwell       getGpsDwell(vehicle, date) + gpsSaveDwellDraft(...)   suggestions only
@@ -211,10 +211,13 @@ function parseStopImport(rows, map, opts) {
   return out;
 }
 
-// ---- 2b. Wide route-sheet layout (ticket G-G) -------------------------------
+// ---- 2b. wide_route layout: the Students tab (tickets G-G, G-M) -------------
 
 const GPS_WIDE_SESSION = 'MORNING_PICKUP';
 const GPS_WIDE_NOTE_AFTERNOON = 'afternoon and evening not imported';
+/** Pick Up text that stands for "nothing here": punctuation or ditto marks only, "same", "NA" and the like. */
+const GPS_PLACEHOLDER_RE = /^[^\p{L}\p{N}]*(same(\s+(as\s+)?(above|before|previous|address))?|ditto|do|n\s*[.\/]?\s*a|nil|none)?[^\p{L}\p{N}]*$/iu;
+const GPS_PICKUP_MIN_LEN = 4;
 
 /** The two import layouts. Anything but 'wide_route' (blank included) is the old long layout. */
 function gpsImportLayout_(settings) {
@@ -225,75 +228,25 @@ function gpsImportLayout_(settings) {
 }
 
 /**
- * The school's wide route tab. values = 2-D cell values, row 1 = headers: 'Route No', then
- * 'Stop 1', 'Stop 2' ... (the number is the sequence, so a blank cell leaves a gap and nothing
- * is renumbered). One row per route, stops left to right in driving order. Every stop is
- * MORNING_PICKUP. Same result shape as parseStopImport, plus routeStops
- * { 'routekey|N': stop_key } for the student join. opts = { trips }.
+ * The Students tab is the only source for wide_route (2-D values, row 1 = headers, a sub-header
+ * row of Morning / Afternoon/Evening labels somewhere in the next rows). Morning columns are the
+ * ones under 'Morning' (a blank sub-header cell continues the label to its left, as a merged cell
+ * does); header letter case is never used.
+ *
+ * Morning 'Pick Up' is that child's own pickup address (the stop). Morning 'Stop no.' is the ORDER
+ * the bus picks children up in; it has gaps and is not a stop id. Per trip the distinct addresses
+ * are sorted by number (ties: first appearance) and get sequence 1..n. One address with two
+ * numbers is one stop at the smallest number. A route with two different active morning trips is
+ * not guessed: nothing on it is imported.
+ *
+ * Only the admission number is read into the result: names are never touched, and reasons never
+ * repeat an address. trips = Transport_Trips rows. Same result shape as parseStopImport, plus
+ * routeSummaries (one line per route that has no active trip).
  */
-function parseWideRouteStops(values, opts) {
-  opts = opts || {};
+function gpsParseWide_(values, trips) {
   values = values || [];
-  var out = { stops: [], tripStops: [], studentStops: [], unmapped: [], mapping: {}, missing: [], routeStops: {}, notes: [] };
-  var hdr = (values[0] || []).map(function (h) { return gpsStr_(h); });
-  var routeCol = -1, stopCols = [];
-  hdr.forEach(function (h, i) {
-    if (routeCol < 0 && /^route\s*(no\.?|number)?$/i.test(h)) routeCol = i;
-    var m = /^stop\s*(\d+)$/i.exec(h);
-    if (m && Number(m[1]) >= 1) stopCols.push({ col: i, n: Number(m[1]) });
-  });
-  if (routeCol < 0) out.missing.push('Route No column');
-  if (!stopCols.length) out.missing.push('Stop 1, Stop 2 ... columns');
-  if (out.missing.length) return out;
-  out.mapping = { route_no: hdr[routeCol], stop_columns: stopCols.length };
-
-  var tripByKey = gpsTripLookup_(opts.trips);
-  var stopSeen = {}, routeSeen = {};
-  for (var i = 1; i < values.length; i++) {
-    var row = values[i] || [], n = i + 1;
-    var cells = stopCols.map(function (sc) { return gpsCleanText_(row[sc.col]); });
-    var anyStop = cells.some(function (c) { return c; });
-    var route = gpsStr_(row[routeCol]), rk = gpsRouteKey_(route);
-    if (!route && !anyStop) continue;
-    if (!route) { out.unmapped.push({ row: n, reason: 'Route number is blank, so this row\'s stops were not imported' }); continue; }
-    if (routeSeen[rk]) { out.unmapped.push({ row: n, reason: 'Route ' + gpsClampStr_(route, 20) + ' appears on more than one row, this later row was not imported' }); continue; }
-    routeSeen[rk] = true;
-    var tripCode = tripByKey[GPS_WIDE_SESSION + '|' + rk] || '';
-    if (!tripCode) out.unmapped.push({ row: n, reason: 'No active trip on Transport_Trips for route ' + gpsClampStr_(route, 20) + ' and ' + GPS_WIDE_SESSION + ', its stops are listed but not added to a trip' });
-    var inRoute = {};
-    stopCols.forEach(function (sc, j) {
-      var name = cells[j];
-      if (!name) return;
-      var key = gpsNormStopName_(name);
-      if (inRoute[key]) {
-        out.unmapped.push({ row: n, reason: 'Route ' + gpsClampStr_(route, 20) + ' lists the same stop twice (Stop ' + inRoute[key] + ' and Stop ' + sc.n + '), the first was kept' });
-        return;
-      }
-      inRoute[key] = sc.n;
-      if (!stopSeen[key]) { stopSeen[key] = true; out.stops.push({ key: key, stop_name: name, landmark: '' }); }
-      out.routeStops[rk + '|' + sc.n] = key;
-      if (tripCode) out.tripStops.push({ trip_code: tripCode, sequence: sc.n, stop_key: key, scheduled_time: '' });
-    });
-  }
-  return out;
-}
-
-/** Strip to lower-case letters and digits, for a loose "do these two addresses agree" test. */
-function gpsLooseText_(v) { return gpsStr_(v).toLowerCase().replace(/[^a-z0-9]/g, ''); }
-
-/**
- * The Students tab (2-D values, row 1 = headers, a sub-header row of Morning / Afternoon/Evening
- * labels somewhere in the next rows). Morning columns are the ones under 'Morning' (a blank
- * sub-header cell continues the label to its left, as a merged cell does); header letter case
- * is never used. Student stop = the route's 'Stop N' cell, joined on route number + N.
- * Only the admission number is read into the result: names are never touched.
- * tripsInput = Transport_Trips rows. routeStops = parseWideRouteStops(...).routeStops.
- */
-function parseWideStudentStops(values, tripsInput, routeStops, opts) {
-  opts = opts || {};
-  values = values || [];
-  routeStops = routeStops || {};
-  var out = { studentStops: [], unmapped: [], missing: [], notes: [GPS_WIDE_NOTE_AFTERNOON] };
+  var out = { layout: 'wide_route', stops: [], tripStops: [], studentStops: [], unmapped: [], routeSummaries: [],
+    mapping: {}, missing: [], notes: [GPS_WIDE_NOTE_AFTERNOON] };
   var hdr = (values[0] || []).map(function (h) { return gpsStr_(h); });
   var admCol = -1;
   hdr.forEach(function (h, i) { if (admCol < 0 && /^admission(\s*(no\.?|number))?$/i.test(h)) admCol = i; });
@@ -320,62 +273,89 @@ function parseWideStudentStops(values, tripsInput, routeStops, opts) {
   });
   if (routeCol < 0) out.missing.push('Morning route column');
   if (stopCol < 0) out.missing.push('Morning stop number column');
+  if (pickCol < 0) out.missing.push('Morning Pick Up column');
   if (out.missing.length) return out;
+  out.mapping = { admission_no: hdr[admCol], route_no: hdr[routeCol], sequence: hdr[stopCol], stop_name: hdr[pickCol] };
 
-  var tripByKey = gpsTripLookup_(tripsInput);
-  var firstStop = {};
+  var sheetAdms = out.sheetAdmissions = {};
+  var codesByRoute = {};
+  (trips || []).forEach(function (t) {
+    if (gpsIsOff_(t.active) || gpsStr_(t.session) !== GPS_WIDE_SESSION) return;
+    var code = gpsStr_(t.trip_code), k = gpsRouteKey_(t.route_no);
+    if (!code || !k) return;
+    codesByRoute[k] = codesByRoute[k] || [];
+    if (codesByRoute[k].indexOf(code) < 0) codesByRoute[k].push(code);
+  });
+  var stopSeen = {}, studentSeen = {}, admRows = {}, noTrip = {}, noTripList = [], byTrip = {}, tripList = [];
   for (var i = subIdx + 1; i < values.length; i++) {
     var row = values[i] || [], n = i + 1;
     var admRaw = gpsStr_(row[admCol]), route = gpsStr_(row[routeCol]), stopRaw = gpsStr_(row[stopCol]);
-    if (!admRaw && !route && !stopRaw) continue;
-    function bad(reason) { out.unmapped.push({ row: n, reason: reason }); }
+    var name = gpsCleanText_(row[pickCol]);
     var an = gpsNormAdmission_(admRaw);
-    if (!an) { bad('Admission number is not in C0nnnn form, not imported'); continue; }
-    if (!route && !stopRaw) continue;   // no morning bus for this student
-    if (!route) { bad('Student ' + an + ': morning route is blank'); continue; }
-    var sm = /^(?:stop\s*)?(\d+)$/i.exec(stopRaw);
-    var num = sm ? Number(sm[1]) : 0;
-    if (!num) { bad('Student ' + an + ': morning stop number is ' + (stopRaw ? 'not a whole number' : 'blank')); continue; }
-    var rk = gpsRouteKey_(route), key = routeStops[rk + '|' + num];
-    if (!key) { bad('Student ' + an + ': route ' + gpsClampStr_(route, 20) + ' has no Stop ' + num + ' on the route sheet'); continue; }
-    var tripCode = tripByKey[GPS_WIDE_SESSION + '|' + rk] || '';
-    if (!tripCode) { bad('Student ' + an + ': no active trip on Transport_Trips for route ' + gpsClampStr_(route, 20)); continue; }
-    if (pickCol >= 0) {
-      var pk = gpsLooseText_(gpsCleanText_(row[pickCol]));
-      var sk0 = gpsLooseText_(key);
-      if (pk && pk !== sk0 && sk0.indexOf(pk) < 0 && pk.indexOf(sk0) < 0) {
-        bad('Student ' + an + ': the Pick Up text differs from route ' + gpsClampStr_(route, 20) + ' Stop ' + num + ', the route sheet stop was used');
-      }
-    }
-    var dk = an + '|' + GPS_WIDE_SESSION;
-    if (firstStop[dk] !== undefined) {
-      if (firstStop[dk] !== key) bad('Student ' + an + ' appears twice for ' + GPS_WIDE_SESSION + ' with different stops, first one kept');
+    if (an) sheetAdms[an] = true;
+    if (!route && !stopRaw && !name) continue;   // empty row, or no morning bus for this student
+    function bad(reason) { out.unmapped.push({ row: n, reason: reason }); }
+    // Identity is the FULL cleaned address: two long addresses must never merge by truncation.
+    var full = gpsCleanText_(row[pickCol], 100000);
+    var usable = full.length >= GPS_PICKUP_MIN_LEN && !GPS_PLACEHOLDER_RE.test(full);
+    var key = usable ? gpsNormStopName_(full) : '';
+    var rk = gpsRouteKey_(route);
+    // Duplicate admissions are collected before any check, so no row hides another.
+    if (an && route) (admRows[an] = admRows[an] || []).push({ rk: rk, key: key, row: n, numbered: /^(?:stop\s*)?0*[1-9]\d*$/i.test(stopRaw) });
+    if (!route) { bad((an ? 'Student ' + an + ': ' : '') + 'morning route is blank, not imported'); continue; }
+    var codes = codesByRoute[rk] || [], tripCode = codes.length === 1 ? codes[0] : '';
+    if (!tripCode) {
+      if (!noTrip[rk]) { noTrip[rk] = { route: gpsClampStr_(route, 20), codes: codes, seen: {}, count: 0 }; noTripList.push(noTrip[rk]); }
+      var who = an || 'row' + n;
+      if (!noTrip[rk].seen[who]) { noTrip[rk].seen[who] = true; noTrip[rk].count++; }
       continue;
     }
-    firstStop[dk] = key;
+    if (!an) { bad('Admission number is not in C0nnnn form, not imported'); continue; }
+    var sm = /^(?:stop\s*)?(\d+)$/i.exec(stopRaw);
+    var num = sm ? Number(sm[1]) : 0;
+    if (!num) { bad('Student ' + an + ': morning stop number is ' + (stopRaw ? 'not a whole number from 1' : 'blank') + ', not imported'); continue; }
+    if (!usable) { bad('Student ' + an + ': morning Pick Up is blank or a placeholder, not imported'); continue; }
+    if (full.length > GPS_IMPORT_TEXT_MAX) { bad('Student ' + an + ': morning Pick Up is longer than ' + GPS_IMPORT_TEXT_MAX + ' characters, shorten it; not imported'); continue; }
+    if (studentSeen[an]) continue;   // already reported above if it differs
+    studentSeen[an] = true;
+    if (!stopSeen[key]) { stopSeen[key] = true; out.stops.push({ key: key, stop_name: name, landmark: '' }); }
     out.studentStops.push({ admission_no: an, session: GPS_WIDE_SESSION, trip_code: tripCode, stop_key: key });
-  }
-  return out;
-}
 
-/**
- * Both wide tabs -> one parsed result for gpsPlanStopImport_. studentValues may be null
- * (stop_import_students_tab blank): then only stops and trip stops are imported.
- */
-function gpsParseWide_(routeValues, studentValues, trips) {
-  var r = parseWideRouteStops(routeValues, { trips: trips });
-  var out = { layout: 'wide_route', stops: r.stops, tripStops: r.tripStops, studentStops: [], unmapped: r.unmapped.slice(),
-    mapping: r.mapping, missing: r.missing.slice(), notes: [] };
-  if (studentValues && !r.missing.length) {
-    var s = parseWideStudentStops(studentValues, trips, r.routeStops, {});
-    out.studentStops = s.studentStops;
-    out.unmapped = out.unmapped.concat(s.unmapped);
-    out.missing = out.missing.concat(s.missing);
-    out.notes = s.notes.slice();
-  } else if (!studentValues) {
-    out.notes.push('students tab not set, student stops not imported');
-    out.notes.push(GPS_WIDE_NOTE_AFTERNOON);
+    if (!byTrip[tripCode]) { byTrip[tripCode] = { code: tripCode, route: gpsClampStr_(route, 20), byKey: {}, list: [] }; tripList.push(byTrip[tripCode]); }
+    var t = byTrip[tripCode], e = t.byKey[key];
+    if (!e) { t.byKey[key] = { key: key, num: num, order: t.list.length, row: n, otherRow: 0 }; t.list.push(t.byKey[key]); }
+    else if (num !== e.num) {
+      if (!e.otherRow) e.otherRow = n;
+      if (num < e.num) e.num = num;
+    }
   }
+
+  // Each admission's rows are compared with its first VALID row, not with whatever came first.
+  Object.keys(admRows).forEach(function (an) {
+    var list = admRows[an];
+    var ref = list.filter(function (x) { return x.key && x.numbered; })[0] || list.filter(function (x) { return x.key; })[0] || list[0];
+    list.forEach(function (x) {
+      if (x === ref || (x.rk === ref.rk && !(x.key && ref.key && x.key !== ref.key))) return;
+      out.unmapped.push({ row: x.row, reason: 'Student ' + an + ' appears twice with a different route or Pick Up (also row ' + ref.row +
+        '), check which row is right. At most the first usable row is imported' });
+    });
+  });
+
+  tripList.forEach(function (t) {
+    t.list.sort(function (a, b) { return a.num - b.num || a.order - b.order; });
+    t.list.forEach(function (e, j) {
+      if (e.otherRow) {
+        out.unmapped.push({ row: e.otherRow, reason: 'Route ' + t.route + ': the Pick Up on this row and on row ' + e.row +
+          ' is the same but the stop numbers differ, one stop was made using the smallest number (' + e.num + ')' });
+      }
+      out.tripStops.push({ trip_code: t.code, sequence: j + 1, stop_key: e.key, scheduled_time: '', stop_no: e.num });
+    });
+  });
+  out.routeSummaries = noTripList.map(function (x) {
+    var why = x.codes.length ? 'more than one active morning trip on Transport_Trips (' + gpsClampStr_(x.codes.join(', '), 80) + '), leave only one active'
+      : 'no active morning trip on Transport_Trips';
+    return { row: 0, reason: 'Route ' + x.route + ': ' + why + ', ' + x.count + ' student(s) and their stops not imported' };
+  });
   return out;
 }
 
@@ -416,8 +396,16 @@ function gpsPlanStopImport_(parsed, existing, nowText, editor) {
     var sq = gpsStr_(t.sequence);
     if (sq !== '') seqUsed[gpsStr_(t.trip_code) + '|' + sq] = gpsStr_(t.stop_id);
   });
+  var wide = parsed.layout === 'wide_route';
+  var blocked = wide ? gpsMisfitTrips_(parsed, existing, idByKey) : {};
+  Object.keys(blocked).forEach(function (code) {
+    plan.unmapped.push({ row: 0, reason: 'Trip ' + code + ': none of its new stops were added to Trip_Stops, because they do not fit in Stop no. order with the stops already there. ' +
+      'Add them on Trip_Stops by hand and renumber the sequence column: ' + blocked[code].join('; ') });
+  });
+  if (wide) plan.unmapped = plan.unmapped.concat(gpsOrderProblems_(parsed, existing), gpsStaleStudents_(parsed, existing));
   (parsed.tripStops || []).forEach(function (t) {
     var id = idByKey[t.stop_key];
+    if (blocked[t.trip_code] && !haveTrip[t.trip_code + '|' + id]) return;
     if (haveTrip[t.trip_code + '|' + id]) { plan.counts.trip_stops_existing++; return; }
     var sk = t.trip_code + '|' + t.sequence;
     if (seqUsed[sk] !== undefined && seqUsed[sk] !== id) {
@@ -429,11 +417,20 @@ function gpsPlanStopImport_(parsed, existing, nowText, editor) {
     plan.counts.trip_stops_new++;
   });
 
-  var haveStudent = {};
-  (existing.studentStops || []).forEach(function (s) { haveStudent[gpsStr_(s.admission_no) + '|' + gpsStr_(s.session)] = true; });
+  var haveStudent = {}, nameById = {};
+  (existing.stops || []).forEach(function (s) { nameById[gpsStr_(s.stop_id)] = gpsNormStopName_(s.stop_name); });
+  (existing.studentStops || []).forEach(function (s) { haveStudent[gpsStr_(s.admission_no) + '|' + gpsStr_(s.session)] = s; });
   (parsed.studentStops || []).forEach(function (s) {
     var k = s.admission_no + '|' + s.session;
-    if (haveStudent[k]) { plan.counts.student_stops_existing++; return; }
+    var old = haveStudent[k];
+    if (old) {
+      plan.counts.student_stops_existing++;
+      if (wide && old !== true && (gpsStr_(old.trip_code) !== s.trip_code ||
+          (gpsStr_(old.stop_id) !== idByKey[s.stop_key] && nameById[gpsStr_(old.stop_id)] !== s.stop_key))) {
+        plan.unmapped.push({ row: 0, reason: 'Student ' + s.admission_no + ': the stop or trip on Student_Trip_Stops differs from the school sheet. The existing row was not changed, correct it by hand' });
+      }
+      return;
+    }
     haveStudent[k] = true;
     // notify starts as No: a manager turns a family on, nothing is switched on by an import.
     plan.newStudentStops.push({ admission_no: s.admission_no, session: s.session, trip_code: s.trip_code,
@@ -441,6 +438,101 @@ function gpsPlanStopImport_(parsed, existing, nowText, editor) {
     plan.counts.student_stops_new++;
   });
   return plan;
+}
+
+/**
+ * wide_route re-runs: trips whose new stops cannot all go in at their computed sequence without
+ * breaking pickup order among the rows already on Trip_Stops. Returns
+ * { trip_code: ['S005 (students C01001, C01002)', ...] }. An existing row whose stop has no
+ * number on the sheet cannot be checked, except the school, which new stops must come before.
+ */
+function gpsMisfitTrips_(parsed, existing, idByKey) {
+  var school = {};
+  (existing.stops || []).forEach(function (s) { if (gpsStr_(s.kind) === 'school') school[gpsStr_(s.stop_id)] = true; });
+  var have = {};
+  (existing.tripStops || []).forEach(function (t) {
+    var code = gpsStr_(t.trip_code);
+    (have[code] = have[code] || []).push({ id: gpsStr_(t.stop_id), seq: gpsStr_(t.sequence) });
+  });
+  var want = {};
+  (parsed.tripStops || []).forEach(function (t) {
+    (want[t.trip_code] = want[t.trip_code] || []).push({ id: idByKey[t.stop_key], key: t.stop_key, seq: t.sequence, no: t.stop_no });
+  });
+  var out = {};
+  Object.keys(want).forEach(function (code) {
+    var rows = have[code];
+    if (!rows) return;
+    var noById = {}, onTrip = {};
+    want[code].forEach(function (w) { noById[w.id] = w.no; });
+    rows.forEach(function (e) { onTrip[e.id] = true; });
+    var news = want[code].filter(function (w) { return !onTrip[w.id]; });
+    var misfit = news.some(function (w) {
+      return rows.some(function (e) {
+        var seq = e.seq === '' ? NaN : Number(e.seq);
+        if (!isFinite(seq) || seq === w.seq) return true;
+        if (noById[e.id] === undefined) return !(school[e.id] && seq > w.seq);
+        return seq < w.seq ? noById[e.id] > w.no : noById[e.id] < w.no;
+      });
+    });
+    if (!misfit) return;
+    out[code] = news.map(function (w) {
+      var adms = (parsed.studentStops || []).filter(function (s) { return s.trip_code === code && s.stop_key === w.key; })
+        .map(function (s) { return s.admission_no; });
+      return w.id + ' (students ' + adms.join(', ') + ')';
+    });
+  });
+  return out;
+}
+
+/**
+ * wide_route: trips whose existing Trip_Stops sequence contradicts the sheet's Stop no. order,
+ * checked whether or not there is anything new. Stops the sheet does not have are left out.
+ */
+function gpsOrderProblems_(parsed, existing) {
+  var nameById = {}, noByTrip = {}, rowsByTrip = {};
+  (existing.stops || []).forEach(function (s) { nameById[gpsStr_(s.stop_id)] = gpsNormStopName_(s.stop_name); });
+  (parsed.tripStops || []).forEach(function (t) { (noByTrip[t.trip_code] = noByTrip[t.trip_code] || {})[t.stop_key] = t.stop_no; });
+  (existing.tripStops || []).forEach(function (t) {
+    var code = gpsStr_(t.trip_code), id = gpsStr_(t.stop_id), seq = gpsStr_(t.sequence);
+    var no = (noByTrip[code] || {})[nameById[id]];
+    if (no === undefined || seq === '' || !isFinite(Number(seq))) return;
+    (rowsByTrip[code] = rowsByTrip[code] || []).push({ id: id, seq: Number(seq), no: no });
+  });
+  var out = [];
+  Object.keys(rowsByTrip).forEach(function (code) {
+    var rows = rowsByTrip[code];
+    var wrong = rows.filter(function (a) {
+      return rows.some(function (b) { return (a.seq < b.seq && a.no > b.no) || (a.seq > b.seq && a.no < b.no); });
+    }).sort(function (a, b) { return a.seq - b.seq; });
+    if (wrong.length) {
+      out.push({ row: 0, reason: 'Trip ' + code + ': the order on Trip_Stops does not match the Stop no. order on the school sheet for stops ' +
+        wrong.map(function (w) { return w.id; }).join(', ') + '. Nothing was changed, correct the sequence column by hand' });
+    }
+  });
+  return out;
+}
+
+/**
+ * wide_route: active morning Student_Trip_Stops rows that this sheet cannot confirm, either
+ * because every sheet row for the child was skipped or because the child is not on the sheet.
+ * One line each with all the admission numbers, so the report limit cannot drop any.
+ */
+function gpsStaleStudents_(parsed, existing) {
+  var onSheet = parsed.sheetAdmissions;
+  if (!onSheet) return [];   // the columns could not be read, so nothing can be said
+  var usable = {}, seen = {}, skipped = [], gone = [];
+  (parsed.studentStops || []).forEach(function (s) { usable[s.admission_no] = true; });
+  (existing.studentStops || []).forEach(function (s) {
+    var an = gpsNormAdmission_(s.admission_no);
+    if (!an || seen[an] || gpsIsOff_(s.active) || gpsNormSession_(gpsStr_(s.session)) !== GPS_WIDE_SESSION) return;
+    seen[an] = true;
+    if (usable[an]) return;   // compared stop by stop by the planner
+    (onSheet[an] ? skipped : gone).push(an);
+  });
+  var out = [];
+  if (skipped.length) out.push({ row: 0, reason: skipped.length + ' student(s): old row still active, please check (the school sheet row could not be imported): ' + skipped.join(', ') });
+  if (gone.length) out.push({ row: 0, reason: gone.length + ' student(s): old row still active, please check (no longer on the school sheet): ' + gone.join(', ') });
+  return out;
 }
 
 /** Round to 6 decimal places as a number. */
@@ -778,19 +870,19 @@ function gpsReadTabValues_(src, tab) {
 
 /**
  * The school's stop sheet. long layout: row objects keyed by its own headers.
- * wide_route layout: { layout, routeValues, studentValues|null } (2-D values, one read per tab).
+ * wide_route layout: { layout, studentValues } (2-D values, the Students tab only, one read).
  * Throws a short message.
  */
 function gpsReadImportSource_(settings) {
   var layout = gpsImportLayout_(settings);
   if (!layout) throw new Error('stop_import_layout in Settings must be long or wide_route.');
   var src = gpsOpenImportSource_(settings);
-  var tab = gpsStr_(settings.stop_import_sheet_tab);
-  var values = gpsReadTabValues_(src, tab);
   if (layout === 'wide_route') {
     var stab = gpsStr_(settings.stop_import_students_tab);
-    return { layout: layout, routeValues: values, studentValues: stab ? gpsReadTabValues_(src, stab) : null };
+    if (!stab) throw new Error('Set stop_import_students_tab in Settings to the Students tab of the school stop sheet.');
+    return { layout: layout, studentValues: gpsReadTabValues_(src, stab) };
   }
+  var values = gpsReadTabValues_(src, gpsStr_(settings.stop_import_sheet_tab));
   if (!values.length) return { layout: layout, headers: [], rows: [] };
   var headers = values[0].map(function (h) { return gpsStr_(h); }).filter(function (h) { return h; });
   return { layout: layout, headers: headers, rows: gpsRowsToObjects_(values) };
@@ -803,7 +895,7 @@ function gpsStopsImportPlan_(ss, email) {
   var trips = gpsReadTab_(ss, GPS_SHEETS.TRIPS);
   var parsed;
   if (src.layout === 'wide_route') {
-    parsed = gpsParseWide_(src.routeValues, src.studentValues, trips);
+    parsed = gpsParseWide_(src.studentValues, trips);
   } else {
     var mapRows = gpsReadTab_(ss, GPS_SHEETS.IMPORT_MAP);
     parsed = parseStopImport(src.rows, mapRows, { headers: src.headers, trips: trips });
@@ -816,7 +908,9 @@ function gpsStopsImportPlan_(ss, email) {
 }
 
 function gpsImportSummary_(parsed, plan, applied) {
-  var all = parsed.unmapped.concat(plan.unmapped);
+  // Clashes and changed children first, then per-route summaries, then routine row problems:
+  // if the list is cut at the limit, only routine lines are lost.
+  var all = plan.unmapped.concat(parsed.routeSummaries || [], parsed.unmapped);
   return { ok: true, dry_run: !applied, applied: !!applied, layout: parsed.layout || 'long', counts: plan.counts,
     notes: parsed.notes || [], missing_fields: parsed.missing, unmapped_total: all.length,
     unmapped: all.slice(0, GPS_IMPORT_REPORT_LIMIT) };
@@ -843,7 +937,7 @@ function gpsImportStops(apply) {
     catch (e) { return { ok: false, error: String(e && e.message || e).slice(0, 200) }; }
     var c = d.plan.counts;
     if (!gpsLogAccess_(auth.email, 'stop_import:stops+' + c.stops_new + ',trip_stops+' + c.trip_stops_new +
-        ',student_stops+' + c.student_stops_new + ',unmapped=' + (d.parsed.unmapped.length + d.plan.unmapped.length))) {
+        ',student_stops+' + c.student_stops_new + ',unmapped=' + (d.parsed.unmapped.length + d.plan.unmapped.length + (d.parsed.routeSummaries || []).length))) {
       return { ok: false, error: 'Could not record this import, so nothing was changed. Please try again.' };
     }
     var shs = ss.getSheetByName(GPS_SHEETS.STOPS), sht = ss.getSheetByName(GPS_SHEETS.TRIP_STOPS), shu = ss.getSheetByName(GPS_SHEETS.STUDENT_STOPS);
